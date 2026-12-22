@@ -13,7 +13,8 @@ import (
 type Draft struct {
 	Original audio.Track
 	edit
-	undo []edit
+	undo   []edit
+	typing string
 }
 
 type edit struct {
@@ -86,6 +87,25 @@ func (d *Draft) HasCover() bool {
 }
 
 func (d *Draft) Apply(changes map[string][]string, cover *[]byte, filename string) {
+	d.apply(changes, cover, filename, "")
+}
+
+func (d *Draft) Input(key string, values []string) {
+	key = tagKey(key)
+	d.apply(map[string][]string{key: values}, nil, "", key)
+}
+
+func (d *Draft) EndInput() {
+	if d.typing != "" && len(d.undo) > 0 {
+		last := len(d.undo) - 1
+		if maps.EqualFunc(d.Changes, d.undo[last].Changes, slices.Equal[[]string]) {
+			d.undo = slices.Delete(d.undo, last, len(d.undo))
+		}
+	}
+	d.typing = ""
+}
+
+func (d *Draft) apply(changes map[string][]string, cover *[]byte, filename, typing string) {
 	next := d.edit
 	changed := false
 	for key, values := range changes {
@@ -123,7 +143,12 @@ func (d *Draft) Apply(changes map[string][]string, cover *[]byte, filename strin
 	if !changed && d.Cover == next.Cover && d.Filename == next.Filename {
 		return
 	}
+	if typing != "" && d.typing == typing {
+		d.edit = next
+		return
+	}
 	d.record(next)
+	d.typing = typing
 }
 
 func (d *Draft) RevertCover() {
@@ -136,6 +161,7 @@ func (d *Draft) RevertCover() {
 }
 
 func (d *Draft) record(next edit) {
+	d.EndInput()
 	const maxHistory = 50
 	if len(d.undo) == maxHistory {
 		d.undo = slices.Delete(d.undo, 0, 1)
@@ -145,6 +171,7 @@ func (d *Draft) record(next edit) {
 }
 
 func (d *Draft) Undo() bool {
+	d.EndInput()
 	if len(d.undo) == 0 {
 		return false
 	}
@@ -155,6 +182,7 @@ func (d *Draft) Undo() bool {
 }
 
 func (d *Draft) Reset() {
+	d.EndInput()
 	d.edit = edit{}
 	d.undo = nil
 }

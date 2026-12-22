@@ -12,6 +12,7 @@ import (
 	"tagtune/internal/editor"
 
 	"github.com/egoist/mygo"
+	_ "github.com/egoist/mygo/locales/zh-Hans"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -39,10 +40,15 @@ func newWorkspace() *workspace {
 		paths:     make(map[string]bool),
 		selection: ui.NewSet[*editor.Draft](),
 		dirty:     ui.NewSet[*editor.Draft](),
-		revision:  ui.NewSignal(0), inspector: ui.NewSignal(0),
-		tab: ui.NewSignal(0), filter: ui.NewSignal(0),
-		query: ui.NewSignal(""), status: ui.NewSignal(""), modal: ui.NewSignal(""),
-		writing: ui.NewSignal(false), scanning: ui.NewSignal(false),
+		revision:  ui.NewSignal(0),
+		inspector: ui.NewSignal(0),
+		tab:       ui.NewSignal(0),
+		filter:    ui.NewSignal(0),
+		query:     ui.NewSignal(""),
+		status:    ui.NewSignal(""),
+		modal:     ui.NewSignal(""),
+		writing:   ui.NewSignal(false),
+		scanning:  ui.NewSignal(false),
 	}
 }
 
@@ -54,6 +60,7 @@ func Run(args []string) error {
 		}
 	}
 	mygo.App.SetName("TagTune")
+	mygo.App.SetLanguages("zh-Hans")
 	mygo.App.OnOpenFile(func(path string) {
 		a.enqueue([]string{path})
 	})
@@ -194,7 +201,7 @@ func (a *workspace) enqueue(paths []string) {
 				return
 			}
 			batch = append(batch, t)
-			if len(batch) >= 256 || time.Since(last) >= 80*time.Millisecond {
+			if len(batch) >= 1024 || time.Since(last) >= 80*time.Millisecond {
 				flush()
 			}
 		})
@@ -214,7 +221,9 @@ func (a *workspace) enqueue(paths []string) {
 			if len(failures) > 0 {
 				msg += fmt.Sprintf("，%d 个文件未能读取", len(failures))
 				a.issues = failures
-				a.modal.Set("errors")
+				if a.modal.Peek() == "" {
+					a.modal.Set("errors")
+				}
 			}
 			a.status.Set(msg)
 			a.enqueue(nil)

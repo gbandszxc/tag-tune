@@ -23,7 +23,6 @@ var (
 	iconUndo   = glyph("M9 4l-6 6 6 6 M4 10h11a6 6 0 0 1 6 6v3")
 	iconSave   = glyph("M4 3h12l5 5v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z M7 3v6h9V3 M8 21v-7h8v7")
 	iconNote   = glyph("M8 17V6l12-3v11 M8 17a3.2 2.8 0 1 1-6.4 0 3.2 2.8 0 1 1 6.4 0 M20 14a3.2 2.8 0 1 1-6.4 0 3.2 2.8 0 1 1 6.4 0 M8 10l12-3")
-	iconRecord = glyph("M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M6 11a6 6 0 0 1 5-5 M18 13a6 6 0 0 1-5 5")
 )
 
 func glyph(path string) *ui.SVG {
@@ -84,7 +83,7 @@ func (a *workspace) toolbar() {
 			ui.Spacer()
 			tool("撤销", iconUndo, a.undo).Disabled(func() bool {
 				a.revision.Get()
-				return a.writing.Get() || !slicesDirty(a)
+				return a.writing.Get() || !a.selectionDirty()
 			}).Tooltip("撤销所选曲目上一次修改")
 		}).Style(grow, s.Height(40)).Label("曲目工具")
 		ui.PrimaryButton("").Label("保存").Tooltip("查看全部变更并确认覆盖 (⌘S)").OnClick(a.review).
@@ -101,7 +100,7 @@ func (a *workspace) toolbar() {
 	})
 }
 
-func slicesDirty(a *workspace) bool {
+func (a *workspace) selectionDirty() bool {
 	for _, d := range a.selection.Keys() {
 		if d.Dirty() {
 			return true

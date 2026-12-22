@@ -30,13 +30,56 @@ func common(rows []*editor.Draft, key string) (string, bool) {
 	if len(rows) == 0 {
 		return "", false
 	}
-	value := rows[0].Value(key)
+	value := rows[0].Values(key)
 	for _, d := range rows[1:] {
-		if value != d.Value(key) {
+		if !slices.Equal(value, d.Values(key)) {
 			return "", true
 		}
 	}
-	return value, false
+	return rows[0].Value(key), false
+}
+
+func (a *workspace) bindInput(rows []*editor.Draft, key string, text *ui.Signal[string], mixed bool, input ui.Element) {
+	var initial [][]string
+	if mixed {
+		initial = make([][]string, len(rows))
+		for i, d := range rows {
+			initial[i] = d.Values(key)
+		}
+	}
+	original := text.Peek()
+	var originalValues []string
+	if !mixed && len(rows) > 0 {
+		originalValues = rows[0].Values(key)
+	}
+	start := original
+	input.OnChange(func() {
+		if a.busy() {
+			return
+		}
+		values := editor.Split(key, text.Peek())
+		if !mixed && text.Peek() == original {
+			values = originalValues
+		}
+		for i, d := range rows {
+			if mixed && len(values) == 0 {
+				d.Input(key, initial[i])
+			} else {
+				d.Input(key, values)
+			}
+		}
+		a.changed(rows, false)
+	}).OnFocusLeave(func() {
+		for _, d := range rows {
+			d.EndInput()
+		}
+		if text.Peek() != start {
+			start = text.Peek()
+			if a.query.Peek() != "" || a.filter.Peek() != 0 {
+				a.files.Set(a.files.Peek())
+			}
+		}
+	})
 }
 
 func (a *workspace) editPane() {
@@ -89,15 +132,8 @@ func (a *workspace) field(rows []*editor.Draft, key string, custom bool) {
 			width = 100
 		}
 		ui.Text(label).Style(s.Width(width), oneLine, s.FontWeight(s.Medium)).Tooltip(key)
-		input := ui.TextInput(text).Placeholder(placeholder).OnChange(func() {
-			if a.busy() {
-				return
-			}
-			for _, d := range rows {
-				d.Set(key, text.Peek())
-			}
-			a.changed(rows, false)
-		})
+		input := ui.TextInput(text).Placeholder(placeholder)
+		a.bindInput(rows, key, text, mixed, input.Element)
 		input.Label("编辑"+label).Disabled(a.noSelection).Style(grow, s.Height(29))
 		if custom || mixed {
 			ui.Button("清空").Style(s.Padding(5, 7), s.FontSize(12)).Disabled(a.noSelection).OnClick(func() {
@@ -119,15 +155,9 @@ func (a *workspace) lyrics(rows []*editor.Draft) {
 	}
 	text := ui.NewSignal(value)
 	ui.Column().Style(grow, s.Padding(0, 14, 14, 14), s.Gap(10)).Children(func() {
-		ui.TextArea(text).Placeholder(placeholder).OnChange(func() {
-			if a.busy() {
-				return
-			}
-			for _, d := range rows {
-				d.Set("LYRICS", text.Peek())
-			}
-			a.changed(rows, false)
-		}).Label("歌词内容").Disabled(a.noSelection).Style(grow, s.Width(s.Fill))
+		input := ui.TextArea(text).Placeholder(placeholder)
+		a.bindInput(rows, "LYRICS", text, mixed, input.Element)
+		input.Label("歌词内容").Disabled(a.noSelection).Style(grow, s.Width(s.Fill))
 		ui.Row().Style(line).Children(func() {
 			ui.Button("导入歌词…").Disabled(a.noSelection).OnClick(func() { a.loadLyrics(rows) })
 			ui.Button("清空歌词").Disabled(a.noSelection).OnClick(func() {

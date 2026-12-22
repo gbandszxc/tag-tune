@@ -55,7 +55,7 @@ func (a *workspace) filtered() []*editor.Draft {
 	if mode == 0 && q == "" {
 		return rows
 	}
-	a.revision.Get()
+	a.inspector.Get()
 	var dup map[*editor.Draft]bool
 	if mode == 3 {
 		dup = editor.Duplicates(rows)
@@ -84,8 +84,9 @@ func (a *workspace) library() {
 	table := ui.NewMemoFunc(func() []*editor.Draft {
 		o := order.Get()
 		rows := slices.Clone(visible.Get())
-		if o.Column != "FILENAME" {
-			a.revision.Get()
+		a.inspector.Get()
+		if a.scanning.Get() && o.Column == "FILENAME" && !o.Descending {
+			return rows
 		}
 		slices.SortStableFunc(rows, func(x, y *editor.Draft) int {
 			if o.Descending {

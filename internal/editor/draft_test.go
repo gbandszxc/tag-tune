@@ -87,3 +87,26 @@ func TestFreeTextSplit(t *testing.T) {
 		}
 	}
 }
+
+func TestInputHistory(t *testing.T) {
+	d := New(audio.Track{Tags: map[string][]string{"TITLE": {"original"}}})
+	d.Set("ALBUM", "new album")
+	for _, s := range []string{"n", "ne", "new"} {
+		d.Input("TITLE", []string{s})
+	}
+	d.EndInput()
+	if !d.Undo() || d.Value("TITLE") != "original" || d.Value("ALBUM") != "new album" {
+		t.Fatal(d.Diff())
+	}
+	d.Input("TITLE", []string{"temp"})
+	d.Input("TITLE", []string{"original"})
+	d.EndInput()
+	if !d.Undo() || d.Dirty() {
+		t.Fatal(d.Diff())
+	}
+	d.Apply(nil, &[]byte{1, 2, 3}, "")
+	d.RevertCover()
+	if d.HasCover() || !d.Undo() || !d.HasCover() {
+		t.Fatal("封面历史有误")
+	}
+}
