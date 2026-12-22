@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sync/atomic"
@@ -71,12 +72,39 @@ func (b *blockedHTTP) RoundTrip(*http.Request) (*http.Response, error) {
 }
 
 func TestOfflineDropAndConfirmedSave(t *testing.T) {
+	path, initial := sample(t)
+	checkOfflineEdit(t, path, initial)
+}
+
+func TestDropFragmentedFLAC(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg 未安装")
+	}
+	wav, _ := sample(t)
+	path := filepath.Join(filepath.Dir(wav), "长音频～.flac")
+	cmd := exec.Command("ffmpeg", "-v", "error", "-i", wav, "-ar", "48000", "-ac", "2",
+		"-c:a", "flac", "-strict", "experimental", "-movflags", "+dash+global_sidx+skip_trailer",
+		"-frag_duration", "300000", "-f", "mp4", path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if err := os.Remove(wav); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkOfflineEdit(t, path, initial)
+}
+
+func checkOfflineEdit(t *testing.T, path string, initial []byte) {
+	t.Helper()
 	block := &blockedHTTP{}
 	original := http.DefaultTransport
 	http.DefaultTransport = block
 	t.Cleanup(func() { http.DefaultTransport = original })
 	a, tt := tester(t)
-	path, initial := sample(t)
 	dir := filepath.Dir(filepath.Dir(path))
 	p := ui.Point{X: 600, Y: 320}
 	if !tt.DragFiles(p) || !tt.DropFiles(p, dir, path) {
