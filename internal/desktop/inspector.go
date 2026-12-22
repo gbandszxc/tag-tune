@@ -1,0 +1,192 @@
+package desktop
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"tagtune/internal/editor"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+var fieldNames = map[string]string{
+	"TITLE": "标题", "ARTIST": "艺术家", "ALBUM": "专辑", "ALBUMARTIST": "专辑艺术家",
+	"DATE": "日期", "GENRE": "流派", "TRACKNUMBER": "音轨", "DISCNUMBER": "碟号",
+	"COMPOSER": "作曲", "LYRICIST": "作词", "COMMENT": "注释", "LYRICS": "歌词",
+	"COVER": "封面", "FILENAME": "文件名", "COPYRIGHT": "版权", "ISRC": "ISRC", "BPM": "BPM",
+}
+
+func fieldName(key string) string {
+	if label, ok := fieldNames[key]; ok {
+		return label
+	}
+	return key
+}
+
+func common(rows []*editor.Draft, key string) (string, bool) {
+	if len(rows) == 0 {
+		return "", false
+	}
+	value := rows[0].Value(key)
+	for _, d := range rows[1:] {
+		if value != d.Value(key) {
+			return "", true
+		}
+	}
+	return value, false
+}
+
+func (a *workspace) editPane() {
+	ui.Column().Style(fill, panelTone, s.Overflow(s.Clip)).Children(func() {
+		ui.Dynamic(func() {
+			a.inspector.Get()
+			a.artwork(a.selection.Keys())
+		})
+		ui.Column().Style(s.Padding(0, 14, 12, 14), s.NoShrink(true)).Children(func() {
+			ui.Segmented(a.tab, "标签", "歌词", "自定义").FillEqually().Label("编辑内容")
+		})
+		ui.Dynamic(func() {
+			a.inspector.Get()
+			rows := a.selection.Keys()
+			switch a.tab.Get() {
+			case 1:
+				a.lyrics(rows)
+			case 2:
+				a.custom(rows)
+			default:
+				a.fields(rows)
+			}
+		})
+	})
+}
+
+func (a *workspace) fields(rows []*editor.Draft) {
+	ui.ScrollView().Style(grow, s.Gap(8), s.Padding(2, 14, 14, 14)).Children(func() {
+		for _, key := range []string{"TITLE", "ARTIST", "ALBUM", "ALBUMARTIST", "DATE", "GENRE", "TRACKNUMBER", "DISCNUMBER", "COMPOSER", "COMMENT", "LYRICIST", "COPYRIGHT", "ISRC", "BPM"} {
+			a.field(rows, key, false)
+		}
+		ui.Text("多值标签用分号分隔").Style(small)
+	})
+}
+
+func (a *workspace) field(rows []*editor.Draft, key string, custom bool) {
+	value, mixed := common(rows, key)
+	text := ui.NewSignal(value)
+	placeholder := ""
+	if mixed {
+		placeholder = "多个值，留空不变"
+	}
+	label := fieldName(key)
+	if custom {
+		label = key
+	}
+	ui.Row().Style(line, s.NoShrink(true)).Children(func() {
+		width := float32(68)
+		if custom {
+			width = 100
+		}
+		ui.Text(label).Style(s.Width(width), oneLine, s.FontWeight(s.Medium)).Tooltip(key)
+		input := ui.TextInput(text).Placeholder(placeholder).OnChange(func() {
+			if a.busy() {
+				return
+			}
+			for _, d := range rows {
+				d.Set(key, text.Peek())
+			}
+			a.changed(rows, false)
+		})
+		input.Label("编辑"+label).Disabled(a.noSelection).Style(grow, s.Height(29))
+		if custom || mixed {
+			ui.Button("清空").Style(s.Padding(5, 7), s.FontSize(12)).Disabled(a.noSelection).OnClick(func() {
+				text.Set("")
+				for _, d := range rows {
+					d.Set(key, "")
+				}
+				a.changed(rows, true)
+			})
+		}
+	})
+}
+
+func (a *workspace) lyrics(rows []*editor.Draft) {
+	value, mixed := common(rows, "LYRICS")
+	placeholder := "粘贴纯文本或带时间轴的 LRC 歌词"
+	if mixed {
+		placeholder = "所选曲目的歌词不同，输入后将统一替换"
+	}
+	text := ui.NewSignal(value)
+	ui.Column().Style(grow, s.Padding(0, 14, 14, 14), s.Gap(10)).Children(func() {
+		ui.TextArea(text).Placeholder(placeholder).OnChange(func() {
+			if a.busy() {
+				return
+			}
+			for _, d := range rows {
+				d.Set("LYRICS", text.Peek())
+			}
+			a.changed(rows, false)
+		}).Label("歌词内容").Disabled(a.noSelection).Style(grow, s.Width(s.Fill))
+		ui.Row().Style(line).Children(func() {
+			ui.Button("导入歌词…").Disabled(a.noSelection).OnClick(func() { a.loadLyrics(rows) })
+			ui.Button("清空歌词").Disabled(a.noSelection).OnClick(func() {
+				for _, d := range rows {
+					d.Set("LYRICS", "")
+				}
+				a.changed(rows, true)
+			})
+			ui.Spacer()
+			ui.Text(func() string {
+				if text.Get() == "" {
+					return ""
+				}
+				return fmt.Sprintf("%d 行", strings.Count(text.Get(), "\n")+1)
+			}).Style(small)
+		})
+	})
+}
+
+func (a *workspace) custom(rows []*editor.Draft) {
+	keys := map[string]bool{}
+	for _, d := range rows {
+		for key := range d.Original.Tags {
+			keys[key] = true
+		}
+		for key := range d.Changes {
+			keys[key] = true
+		}
+	}
+	ui.ScrollView().Style(grow, s.Gap(10), s.Padding(2, 14, 14, 14)).Children(func() {
+		newKey, newValue := ui.NewSignal(""), ui.NewSignal("")
+		errText := ui.NewSignal("")
+		ui.Text("新增或修改字段").Style(s.FontWeight(s.Semibold))
+		ui.TextInput(newKey).Placeholder("字段名，例如 GROUPING").Label("字段名").Disabled(a.noSelection)
+		ui.TextInput(newValue).Placeholder("字段值，多个值用分号分隔").Label("字段值").Disabled(a.noSelection)
+		ui.Button("加入草稿").Disabled(a.noSelection).OnClick(func() {
+			key := strings.ToUpper(strings.TrimSpace(newKey.Peek()))
+			if key == "" || strings.ContainsAny(key, "\x00\r\n\t=\v") || key == "FILENAME" || key == "COVER" || strings.TrimSpace(newValue.Peek()) == "" {
+				errText.Set("请填写有效的标签名和字段值")
+				return
+			}
+			for _, d := range rows {
+				d.Set(key, newValue.Peek())
+			}
+			a.changed(rows, true)
+		})
+		ui.Show(func() bool { return errText.Get() != "" }, func() { ui.Text(errText).Style(s.TextColor(s.Palette.Danger)) })
+		rule()
+		ui.Text("其他字段").Style(s.FontWeight(s.Semibold))
+		count := 0
+		for _, key := range slices.Sorted(maps.Keys(keys)) {
+			if _, ok := fieldNames[key]; ok {
+				continue
+			}
+			a.field(rows, key, true)
+			count++
+		}
+		if count == 0 {
+			ui.Text("没有其他字段").Style(small)
+		}
+	})
+}

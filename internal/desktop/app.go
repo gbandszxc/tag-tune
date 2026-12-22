@@ -1,0 +1,306 @@
+package desktop
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"tagtune/internal/audio"
+	"tagtune/internal/editor"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+type workspace struct {
+	window                           *mygo.Window
+	ctx                              *ui.Context
+	files                            *ui.Signal[[]*editor.Draft]
+	paths                            map[string]bool
+	selection                        *ui.Set[*editor.Draft]
+	dirty                            *ui.Set[*editor.Draft]
+	revision, inspector, tab, filter *ui.Signal[int]
+	query, status, modal             *ui.Signal[string]
+	writing                          *ui.Signal[bool]
+	scanning                         *ui.Signal[bool]
+	cancelScan                       context.CancelFunc
+	pending                          []string
+	issues                           []string
+	search                           *ui.TextInputElement
+	closing                          bool
+}
+
+func newWorkspace() *workspace {
+	return &workspace{
+		files:     ui.NewSignalFunc([]*editor.Draft(nil), nil),
+		paths:     make(map[string]bool),
+		selection: ui.NewSet[*editor.Draft](),
+		dirty:     ui.NewSet[*editor.Draft](),
+		revision:  ui.NewSignal(0), inspector: ui.NewSignal(0),
+		tab: ui.NewSignal(0), filter: ui.NewSignal(0),
+		query: ui.NewSignal(""), status: ui.NewSignal(""), modal: ui.NewSignal(""),
+		writing: ui.NewSignal(false), scanning: ui.NewSignal(false),
+	}
+}
+
+func Run(args []string) error {
+	a := newWorkspace()
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "-") {
+			a.pending = append(a.pending, arg)
+		}
+	}
+	mygo.App.SetName("TagTune")
+	mygo.App.OnOpenFile(func(path string) {
+		a.enqueue([]string{path})
+	})
+	mygo.App.WhenReady(func() {
+		a.window = mygo.NewWindow(mygo.WindowOptions{
+			Title: "TagTune", Width: 1160, Height: 760, MinWidth: 920, MinHeight: 620,
+			StateKey: "library", TitleBarStyle: mygo.TitleBarHiddenInset, TitleBarHeight: 54,
+			Content: ui.View(a.view),
+		})
+		a.window.OnFileDrop(func(e *mygo.FileDropEvent) { a.enqueue(e.Paths) })
+		a.window.OnClose(a.close)
+		a.window.OnClosed(func() {
+			if a.cancelScan != nil {
+				a.cancelScan()
+			}
+		})
+		mygo.App.SetMenu(a.menu())
+	})
+	return mygo.App.Run()
+}
+
+func (a *workspace) menu() *mygo.Menu {
+	item := func(label, shortcut string, action func()) *mygo.MenuItem {
+		return &mygo.MenuItem{Label: label, Accelerator: shortcut, Click: func(*mygo.MenuItem, *mygo.Window) {
+			if a.ctx != nil && !a.busy() {
+				a.ctx.Post(func() {
+					if !a.busy() {
+						action()
+					}
+				})
+			}
+		}}
+	}
+	return mygo.NewMenu([]*mygo.MenuItem{
+		{Role: mygo.RoleAppMenu},
+		{Label: "文件", Submenu: []*mygo.MenuItem{
+			item("添加文件…", "CmdOrCtrl+O", func() { a.pick(false) }),
+			item("添加目录…", "CmdOrCtrl+Shift+O", func() { a.pick(true) }),
+			mygo.Separator(),
+			item("保存全部更改…", "CmdOrCtrl+S", a.review),
+			item("从备份恢复…", "", a.askRestore),
+			mygo.Separator(), {Role: mygo.RoleClose},
+		}},
+		{Role: mygo.RoleEditMenu},
+		{Label: "曲目", Submenu: []*mygo.MenuItem{
+			item("搜索曲目", "CmdOrCtrl+F", func() { a.search.Focus() }),
+			item("选择所有可见曲目", "CmdOrCtrl+Shift+A", a.selectVisible),
+			item("撤销所选曲目的上次修改", "CmdOrCtrl+Alt+Z", a.undo),
+			item("批量工具…", "CmdOrCtrl+B", func() { a.openSelected("batch") }),
+			item("在线匹配…", "CmdOrCtrl+Shift+M", func() { a.openSelected("match") }),
+			item("从列表移除", "CmdOrCtrl+Backspace", a.remove),
+		}},
+		{Role: mygo.RoleWindowMenu},
+	})
+}
+
+func (a *workspace) close(e *mygo.CloseEvent) {
+	if a.closing {
+		return
+	}
+	if a.writing.Peek() {
+		e.PreventDefault()
+		return
+	}
+	if a.dirty.PeekLen() == 0 {
+		return
+	}
+	e.PreventDefault()
+	a.confirm("放弃未保存的更改？", fmt.Sprintf("关闭后将丢弃 %d 首曲目的草稿。要保留更改，请取消并点击保存。", a.dirty.PeekLen()), "放弃并关闭", func() {
+		if a.writing.Peek() {
+			return
+		}
+		a.closing = true
+		if e.Quitting {
+			mygo.App.Quit()
+		} else {
+			a.window.Close()
+		}
+	})
+}
+
+func (a *workspace) confirm(message, detail, action string, ok func()) {
+	go func() {
+		r, err := mygo.Dialog.Message(mygo.MessageOptions{
+			Parent: a.window, Type: mygo.MessageWarning, Message: message, Detail: detail,
+			Buttons: []string{"取消", action}, DefaultButton: 0, CancelButton: 0, DestructiveButtons: []int{1},
+		})
+		if err == nil && r.Button == 1 {
+			a.ctx.Post(ok)
+		}
+	}()
+}
+
+func (a *workspace) pick(directory bool) {
+	opts := mygo.OpenDialogOptions{Parent: a.window, Title: "添加音乐", Multiple: true, Directory: directory}
+	if !directory {
+		opts.Filters = []mygo.FileFilter{{Name: "音乐", Extensions: []string{"mp3", "m4a", "flac", "wav", "ape", "ogg", "opus", "aif", "aiff", "dsf", "wv", "wma"}}}
+	}
+	go func() {
+		paths, err := mygo.Dialog.Open(opts)
+		a.ctx.Post(func() {
+			if err != nil {
+				a.status.Set(err.Error())
+				return
+			}
+			a.enqueue(paths)
+		})
+	}()
+}
+
+func (a *workspace) enqueue(paths []string) {
+	a.pending = append(a.pending, paths...)
+	if len(a.pending) == 0 || a.ctx == nil || a.scanning.Peek() || a.busy() {
+		return
+	}
+	paths, a.pending = a.pending, nil
+	ctx, cancel := context.WithCancel(context.Background())
+	a.scanning.Set(true)
+	a.cancelScan = cancel
+	a.status.Set("正在读取本地音乐…")
+	start := len(a.paths)
+	go func() {
+		var batch []audio.Track
+		var failures []string
+		last := time.Now()
+		flush := func() {
+			if len(batch) == 0 {
+				return
+			}
+			tracks := batch
+			batch = nil
+			last = time.Now()
+			a.ctx.Post(func() { a.add(tracks) })
+		}
+		err := editor.Scan(ctx, paths, func(t audio.Track, err error) {
+			if err != nil {
+				failures = append(failures, err.Error())
+				return
+			}
+			batch = append(batch, t)
+			if len(batch) >= 256 || time.Since(last) >= 80*time.Millisecond {
+				flush()
+			}
+		})
+		flush()
+		if err != nil && ctx.Err() == nil {
+			failures = append(failures, err.Error())
+		}
+		cancelled := ctx.Err() != nil
+		cancel()
+		a.ctx.Post(func() {
+			a.scanning.Set(false)
+			a.cancelScan = nil
+			msg := fmt.Sprintf("已导入 %d 首", len(a.paths)-start)
+			if cancelled {
+				msg = "已停止，" + msg
+			}
+			if len(failures) > 0 {
+				msg += fmt.Sprintf("，%d 个文件未能读取", len(failures))
+				a.issues = failures
+				a.modal.Set("errors")
+			}
+			a.status.Set(msg)
+			a.enqueue(nil)
+		})
+	}()
+}
+
+func (a *workspace) add(tracks []audio.Track) {
+	rows := a.files.Peek()
+	start := len(rows)
+	for _, t := range tracks {
+		if a.paths[t.Path] {
+			continue
+		}
+		a.paths[t.Path] = true
+		rows = append(rows, editor.New(t))
+	}
+	if len(rows) == start {
+		return
+	}
+	a.files.Set(rows)
+	if start == 0 && a.query.Peek() == "" && a.filter.Peek() == 0 {
+		a.selection.Replace(rows[0])
+	}
+}
+
+func (a *workspace) busy() bool { return a.writing.Peek() || a.modal.Peek() != "" }
+
+func (a *workspace) openSelected(name string) {
+	if a.selection.PeekLen() != 0 && !a.busy() {
+		a.modal.Set(name)
+	}
+}
+
+func (a *workspace) dismiss() { a.modal.Set("") }
+
+func (a *workspace) changed(tracks []*editor.Draft, refresh bool) {
+	for _, d := range tracks {
+		a.dirty.Set(d, d.Dirty())
+	}
+	a.revision.Set(a.revision.Peek() + 1)
+	if refresh {
+		a.inspector.Set(a.inspector.Peek() + 1)
+	}
+}
+
+func (a *workspace) undo() {
+	if a.busy() {
+		return
+	}
+	rows := a.selection.PeekKeys()
+	for _, d := range rows {
+		d.Undo()
+	}
+	a.changed(rows, true)
+}
+
+func (a *workspace) remove() {
+	if a.busy() || a.scanning.Peek() || a.selection.PeekLen() == 0 {
+		return
+	}
+	rows := a.selection.PeekKeys()
+	drop := func() {
+		if a.busy() {
+			return
+		}
+		remove := make(map[*editor.Draft]bool, len(rows))
+		for _, d := range rows {
+			remove[d] = true
+			delete(a.paths, d.Original.Path)
+			a.dirty.Delete(d)
+			a.selection.Delete(d)
+		}
+		a.files.Set(slices.DeleteFunc(slices.Clone(a.files.Peek()), func(d *editor.Draft) bool { return remove[d] }))
+		a.status.Set(fmt.Sprintf("已从列表移除 %d 首，磁盘文件保持不变", len(rows)))
+	}
+	if slices.ContainsFunc(rows, (*editor.Draft).Dirty) {
+		a.confirm("移除所选曲目并放弃草稿？", "原始音乐文件会保留在磁盘上。", "放弃并移除", drop)
+		return
+	}
+	drop()
+}
+
+func trackTitle(d *editor.Draft) string {
+	if title := d.Value("TITLE"); title != "" {
+		return title
+	}
+	return strings.TrimSuffix(d.Name(), filepath.Ext(d.Name()))
+}

@@ -123,6 +123,19 @@ func (d *Draft) Apply(changes map[string][]string, cover *[]byte, filename strin
 	if !changed && d.Cover == next.Cover && d.Filename == next.Filename {
 		return
 	}
+	d.record(next)
+}
+
+func (d *Draft) RevertCover() {
+	if d.Cover == nil {
+		return
+	}
+	next := d.edit
+	next.Cover = nil
+	d.record(next)
+}
+
+func (d *Draft) record(next edit) {
 	const maxHistory = 50
 	if len(d.undo) == maxHistory {
 		d.undo = slices.Delete(d.undo, 0, 1)
