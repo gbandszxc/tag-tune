@@ -9,6 +9,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -41,20 +42,8 @@ func Save(original Track, changes map[string][]string, cover *[]byte) (updated T
 		return original, nil
 	}
 	return original.replace(func(path string) (Track, error) {
-		if len(patch) > 0 {
-			if err := taglib.WriteTags(path, patch, 0); err != nil {
-				return Track{}, fmt.Errorf("标签写入失败：%w", err)
-			}
-		}
-		if cover != nil {
-			slot := coverIndex(original.images)
-			var description string
-			if slot < len(original.images) {
-				description = original.images[slot].Description
-			}
-			if err := taglib.WriteImageOptions(path, *cover, slot, "Front Cover", description, ""); err != nil {
-				return Track{}, fmt.Errorf("封面写入失败：%w", err)
-			}
+		if err := original.writeMetadata(path, patch, cover); err != nil {
+			return Track{}, err
 		}
 		edited, err := Read(path)
 		if err != nil {
@@ -68,6 +57,40 @@ func Save(original Track, changes map[string][]string, cover *[]byte) (updated T
 		}
 		return edited, nil
 	})
+}
+
+func (t Track) writeMetadata(stage string, patch map[string][]string, cover *[]byte) error {
+	path := stage
+	if t.mp4 != nil && t.mp4.fragmented {
+		if t.mp4.movie.start != t.mp4.fileType.end {
+			return errFragmentLayout
+		}
+		header, err := t.mp4.metadata(t.Path)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(header)
+		path = header
+	}
+	if len(patch) > 0 {
+		if err := taglib.WriteTags(path, patch, 0); err != nil {
+			return fmt.Errorf("标签写入失败：%w", err)
+		}
+	}
+	if cover != nil {
+		slot := coverIndex(t.images)
+		var description string
+		if slot < len(t.images) {
+			description = t.images[slot].Description
+		}
+		if err := taglib.WriteImageOptions(path, *cover, slot, "Front Cover", description, ""); err != nil {
+			return fmt.Errorf("封面写入失败：%w", err)
+		}
+	}
+	if path != stage {
+		return t.replaceMP4Header(stage, path)
+	}
+	return nil
 }
 
 func diff(tags, changes map[string][]string) (map[string][]string, error) {
@@ -122,7 +145,7 @@ func checkImages(before, after Track, cover *[]byte) error {
 			if slot == count {
 				count++
 			}
-			saved, err := taglib.ReadImageOptions(after.Path, slot)
+			saved, err := after.image(slot)
 			if err != nil {
 				return err
 			}
@@ -145,11 +168,11 @@ func checkImages(before, after Track, cover *[]byte) error {
 		if after.images[j] != meta {
 			return errImageMismatch
 		}
-		old, err := taglib.ReadImageOptions(before.Path, i)
+		old, err := before.image(i)
 		if err != nil {
 			return err
 		}
-		saved, err := taglib.ReadImageOptions(after.Path, j)
+		saved, err := after.image(j)
 		if err != nil {
 			return err
 		}

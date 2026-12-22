@@ -83,6 +83,9 @@ func (t Track) replace(edit func(string) (Track, error)) (Track, error) {
 	}
 	defer os.Remove(dir)
 	stage := filepath.Join(dir, filepath.Base(t.Path))
+	if t.mp4 != nil {
+		stage = filepath.Join(dir, "track.m4a")
+	}
 	removeStage := true
 	defer func() {
 		if removeStage {

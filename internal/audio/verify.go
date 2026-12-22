@@ -43,7 +43,9 @@ func payloadHash(t Track) ([]byte, error) {
 	switch t.Format {
 	case "ogg":
 		err = hashOgg(f, digest)
-	case "mp4", "wav", "aiff":
+	case "mp4":
+		err = hashMP4(f, digest, t)
+	case "wav", "aiff":
 		err = hashChunks(f, digest, t.Size, t.Format)
 	default:
 		start, end, e := audioBounds(f, t.Size, t.Format)
@@ -131,11 +133,43 @@ func audioBounds(f *os.File, end int64, format string) (int64, int64, error) {
 	return start, end, nil
 }
 
-func hashChunks(f *os.File, digest io.Writer, size int64, format string) error {
-	var pos, total int64
-	if format != "mp4" {
-		pos = 12
+func hashMP4(f *os.File, digest io.Writer, t Track) error {
+	var total int64
+	buf := make([]byte, 128<<10)
+	for pos := int64(0); pos < t.Size; {
+		box, err := readBox(f, pos, t.Size)
+		if err != nil {
+			return err
+		}
+		pos = box.end
+		switch box.kind {
+		case "mdat":
+			total += box.end - box.body
+		case "sidx", "moof":
+			if t.mp4 == nil || !t.mp4.fragmented {
+				continue
+			}
+		default:
+			continue
+		}
+		length := box.end - box.start
+		n, err := io.CopyBuffer(digest, io.NewSectionReader(f, box.start, length), buf)
+		if err != nil {
+			return err
+		}
+		if n != length {
+			return errAudioMismatch
+		}
 	}
+	if total == 0 {
+		return errAudioMismatch
+	}
+	return nil
+}
+
+func hashChunks(f *os.File, digest io.Writer, size int64, format string) error {
+	pos := int64(12)
+	var total int64
 	var header [8]byte
 	for pos < size {
 		if _, err := f.ReadAt(header[:], pos); err != nil {
@@ -145,21 +179,6 @@ func hashChunks(f *os.File, digest io.Writer, size int64, format string) error {
 		var n int64
 		var audio bool
 		switch format {
-		case "mp4":
-			audio = string(header[4:]) == "mdat"
-			n = int64(binary.BigEndian.Uint32(header[:]))
-			switch n {
-			case 0:
-				n = size - pos
-			case 1:
-				if _, err := f.ReadAt(header[:], pos); err != nil {
-					return err
-				}
-				pos += 8
-				n = int64(binary.BigEndian.Uint64(header[:])) - 16
-			default:
-				n -= 8
-			}
 		case "wav":
 			audio = string(header[:4]) == "data"
 			n = int64(binary.LittleEndian.Uint32(header[4:]))
@@ -177,9 +196,7 @@ func hashChunks(f *os.File, digest io.Writer, size int64, format string) error {
 			total += n
 		}
 		pos += n
-		if format != "mp4" {
-			pos += n & 1
-		}
+		pos += n & 1
 	}
 	if total == 0 {
 		return errAudioMismatch
