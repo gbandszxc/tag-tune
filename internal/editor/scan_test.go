@@ -3,7 +3,6 @@ package editor
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -11,29 +10,12 @@ import (
 	"testing"
 
 	"tagtune/internal/audio"
+	"tagtune/internal/testaudio"
 )
-
-func testWAV() []byte {
-	const samples = 800
-	data := make([]byte, 44+samples*2)
-	copy(data, "RIFF")
-	binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8))
-	copy(data[8:], "WAVEfmt ")
-	binary.LittleEndian.PutUint32(data[16:], 16)
-	binary.LittleEndian.PutUint16(data[20:], 1)
-	binary.LittleEndian.PutUint16(data[22:], 1)
-	binary.LittleEndian.PutUint32(data[24:], 8000)
-	binary.LittleEndian.PutUint32(data[28:], 16000)
-	binary.LittleEndian.PutUint16(data[32:], 2)
-	binary.LittleEndian.PutUint16(data[34:], 16)
-	copy(data[36:], "data")
-	binary.LittleEndian.PutUint32(data[40:], samples*2)
-	return data
-}
 
 func TestScan(t *testing.T) {
 	dir := t.TempDir()
-	wav := testWAV()
+	wav := testaudio.WAV(800)
 	write := func(name string, data []byte) string {
 		path := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -116,7 +98,7 @@ func TestScanCancel(t *testing.T) {
 func makeAlbum(t testing.TB, count int) string {
 	t.Helper()
 	dir := t.TempDir()
-	wav := testWAV()
+	wav := testaudio.WAV(800)
 	for i := range count {
 		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.wav", i)), wav, 0600); err != nil {
 			t.Fatal(err)
