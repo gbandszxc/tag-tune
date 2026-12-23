@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"tagtune/internal/audio"
+
+	"github.com/egoist/mygo"
 )
 
 func TestRender(t *testing.T) {
@@ -38,6 +41,28 @@ func TestRender(t *testing.T) {
 		write(filepath.Join(dir, name+".png"), tt.Image())
 	}
 	snap("empty")
+	config, err := os.ReadFile("../../mygo.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var app struct{ Version string }
+	if err := json.Unmarshal(config, &app); err != nil {
+		t.Fatal(err)
+	}
+	old := mygo.App.Version()
+	mygo.App.SetVersion(app.Version)
+	t.Cleanup(func() { mygo.App.SetVersion(old) })
+	a.modal.Set("about")
+	snap("about")
+	tt.SetDark(true)
+	snap("about-dark")
+	tt.Resize(920, 620)
+	snap("about-small-dark")
+	tt.SetDark(false)
+	snap("about-small")
+	a.dismiss()
+	tt.Resize(1160, 760)
+	tt.Frame()
 	names := []string{"Blue Horizon", "光の向こう", "风经过的路", "Sea of Glass", "海辺のカフェ", "Spring, Again", "天色将晚 (Instrumental)", "雨上がり", "Reflections", "晴れのち晴れ", "New Moon"}
 	for i, title := range names {
 		path := fmt.Sprintf("/Music/%02d %s.flac", i+1, title)

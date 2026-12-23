@@ -103,7 +103,13 @@ func (a *workspace) menu() *mygo.Menu {
 		}}
 	}
 	return mygo.NewMenu([]*mygo.MenuItem{
-		{Role: mygo.RoleAppMenu},
+		{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
+			item("关于 TagTune", "", func() { a.modal.Set("about") }),
+			item("检查更新…", "", func() { a.modal.Set("checkUpdate") }),
+			mygo.Separator(), {Role: mygo.RoleServices}, mygo.Separator(),
+			{Role: mygo.RoleHide}, {Role: mygo.RoleHideOthers}, {Role: mygo.RoleUnhide},
+			mygo.Separator(), {Role: mygo.RoleQuit},
+		}},
 		{Label: "文件", Submenu: []*mygo.MenuItem{
 			item("添加文件…", "CmdOrCtrl+O", func() { a.pick(false) }),
 			item("添加目录…", "CmdOrCtrl+Shift+O", func() { a.pick(true) }),

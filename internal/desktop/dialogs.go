@@ -12,6 +12,8 @@ import (
 func (a *workspace) dialog(name string, panel ui.Element) {
 	panel.Style(s.Gap(14), s.Padding(20), s.FontSize(13))
 	switch name {
+	case "about", "checkUpdate":
+		a.aboutPanel(panel, name == "checkUpdate")
 	case "save", "saveAndQuit":
 		a.reviewPanel(panel, name)
 	case "batch":
