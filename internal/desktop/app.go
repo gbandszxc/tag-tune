@@ -31,7 +31,8 @@ type workspace struct {
 	pending                          []string
 	issues                           []string
 	search                           *ui.TextInputElement
-	closing                          bool
+	askingQuit, closing              bool
+	quit                             func()
 }
 
 func newWorkspace() *workspace {
@@ -49,6 +50,7 @@ func newWorkspace() *workspace {
 		modal:     ui.NewSignal(""),
 		writing:   ui.NewSignal(false),
 		scanning:  ui.NewSignal(false),
+		quit:      mygo.App.Quit,
 	}
 }
 
@@ -61,6 +63,11 @@ func Run(args []string) error {
 	}
 	mygo.App.SetName("TagTune")
 	mygo.App.SetLanguages("zh-Hans")
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		if e.SessionEnding {
+			a.closing = true
+		}
+	})
 	mygo.App.OnOpenFile(func(path string) {
 		a.enqueue([]string{path})
 	})
@@ -121,25 +128,76 @@ func (a *workspace) close(e *mygo.CloseEvent) {
 	if a.closing {
 		return
 	}
-	if a.writing.Peek() {
-		e.PreventDefault()
-		return
-	}
-	if a.dirty.PeekLen() == 0 {
-		return
-	}
 	e.PreventDefault()
-	a.confirm("放弃未保存的更改？", fmt.Sprintf("关闭后将丢弃 %d 首曲目的草稿。要保留更改，请取消并点击保存。", a.dirty.PeekLen()), "放弃并关闭", func() {
-		if a.writing.Peek() {
+	if a.writing.Peek() {
+		a.status.Set("正在写入文件，请等待写入完成后再退出")
+		return
+	}
+	if a.askingQuit || a.ctx == nil {
+		return
+	}
+	a.askingQuit = true
+	revision := a.revision.Peek()
+	opts := a.quitPrompt()
+	go func() {
+		r, err := mygo.Dialog.Message(opts)
+		a.ctx.Post(func() {
+			a.askingQuit = false
+			if err != nil {
+				a.status.Set(err.Error())
+				return
+			}
+			a.answerQuit(r.Button, revision)
+		})
+	}()
+}
+
+func (a *workspace) quitPrompt() mygo.MessageOptions {
+	opts := mygo.MessageOptions{
+		Parent: a.window, Type: mygo.MessageQuestion, Message: "退出 TagTune？",
+		Detail: "没有待保存的更改。", Buttons: []string{"取消", "退出"},
+		DefaultButton: 0, CancelButton: 0,
+	}
+	if n := a.dirty.PeekLen(); n > 0 {
+		opts.Type = mygo.MessageWarning
+		opts.Message = fmt.Sprintf("还有 %d 首曲目未保存", n)
+		opts.Detail = "放弃并退出会丢失这些草稿。你可以先查看更改，确认保存后再退出。"
+		opts.Buttons = []string{"取消", "放弃并退出", "查看更改并保存…"}
+		opts.DestructiveButtons = []int{1}
+		if a.scanning.Peek() {
+			opts.Detail += "退出或查看更改都会停止当前导入。"
+		}
+	} else if a.scanning.Peek() {
+		opts.Detail += "退出会停止当前导入。"
+	}
+	return opts
+}
+
+func (a *workspace) answerQuit(button, revision int) {
+	if button == 0 || a.closing || a.writing.Peek() {
+		return
+	}
+	if revision != a.revision.Peek() {
+		a.status.Set("草稿已变化，请重新确认退出")
+		return
+	}
+	switch button {
+	case 1:
+		a.exit()
+	case 2:
+		if a.dirty.PeekLen() == 0 {
 			return
 		}
-		a.closing = true
-		if e.Quitting {
-			mygo.App.Quit()
-		} else {
-			a.window.Close()
+		if a.cancelScan != nil {
+			a.cancelScan()
 		}
-	})
+		a.modal.Set("saveAndQuit")
+	}
+}
+
+func (a *workspace) exit() {
+	a.closing = true
+	a.quit()
 }
 
 func (a *workspace) confirm(message, detail, action string, ok func()) {

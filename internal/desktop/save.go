@@ -39,10 +39,14 @@ func shown(s string) string {
 	return s
 }
 
-func (a *workspace) reviewPanel(panel ui.Element) {
+func (a *workspace) reviewPanel(panel ui.Element, mode string) {
 	rows := a.pendingChanges()
+	title := fmt.Sprintf("保存并覆盖 %d 首曲目的现有信息？", len(rows))
+	if mode == "saveAndQuit" {
+		title = fmt.Sprintf("保存并覆盖 %d 首曲目的现有信息后退出？", len(rows))
+	}
 	panel.Label("确认覆盖").Style(s.Width(740), s.MaxWidth(740), s.Height(518))
-	ui.Text(fmt.Sprintf("保存并覆盖 %d 首曲目的现有信息？", len(rows))).Style(heading)
+	ui.Text(title).Style(heading)
 	ui.Text("以下更改将写入原文件，包括当前筛选之外的草稿。每次写入保留上一次标签和封面的完整备份。").Style(muted)
 	rule()
 	ui.List(rows, func(d *editor.Draft) *editor.Draft { return d }, func(d *editor.Draft, _ ui.ListRow) {
@@ -63,8 +67,8 @@ func (a *workspace) reviewPanel(panel ui.Element) {
 		ui.Text("备份存放在同目录的 .tagtune-backups").Style(small)
 		ui.Spacer()
 		ui.Button("取消").OnClick(a.dismiss)
-		ui.PrimaryButton("确认覆盖并保存").OnClick(func() {
-			if a.modal.Peek() != "save" || a.writing.Peek() {
+		ui.PrimaryButton("确认覆盖并保存").Disabled(a.scanning).OnClick(func() {
+			if a.modal.Peek() != mode || a.writing.Peek() || a.scanning.Peek() {
 				return
 			}
 			a.write(rows, false)
@@ -145,6 +149,7 @@ func commit(d *editor.Draft, restore bool) (audio.Track, error) {
 }
 
 func (a *workspace) write(rows []*editor.Draft, restore bool) {
+	quitAfterSave := a.modal.Peek() == "saveAndQuit" && !restore
 	a.writing.Set(true)
 	a.dismiss()
 	a.status.Set("正在校验音频并写入…")
@@ -157,11 +162,11 @@ func (a *workspace) write(rows []*editor.Draft, restore bool) {
 				a.ctx.Post(func() { a.status.Set(fmt.Sprintf("正在保存 %d / %d", i+1, len(rows))) })
 			}
 		}
-		a.ctx.Post(func() { a.finish(results, restore) })
+		a.ctx.Post(func() { a.finish(results, restore, quitAfterSave) })
 	}()
 }
 
-func (a *workspace) finish(results []result, restore bool) {
+func (a *workspace) finish(results []result, restore, quitAfterSave bool) {
 	var failures []string
 	var updated []*editor.Draft
 	for _, r := range results {
@@ -190,6 +195,9 @@ func (a *workspace) finish(results []result, restore bool) {
 		a.modal.Set("errors")
 	} else if restore {
 		a.status.Set("已恢复上次保存前的备份")
+	} else if quitAfterSave && a.dirty.PeekLen() == 0 {
+		a.exit()
+		return
 	} else {
 		a.status.Set(fmt.Sprintf("已保存 %d 首曲目", len(results)))
 	}
