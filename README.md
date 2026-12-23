@@ -69,23 +69,24 @@ TagTune 是面向 Apple Silicon Mac 的中文音乐标签编辑器。使用 [MyG
 
 ## 构建与验证
 
-项目通过 Go 工具依赖固定 [MyGo v1.0.0-beta.14](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.14)，使用 Go 1.27.5。在 macOS arm64 下运行以下命令。
+项目通过 Go 工具依赖固定 [MyGo v1.0.0-beta.14](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.14)，使用 Go 1.27.5。在 macOS arm64 上从仓库根目录运行以下命令。临时文件、日志、样本和测试截图统一放在已忽略的 `tmp/` 下。
 
 ```sh
-go mod download
-go test -race ./...
-go vet ./...
-go run .
-go tool mygo build -platform darwin/arm64
+mkdir -p tmp/_work tmp/logs tmp/samples tmp/previews
+TMPDIR="$PWD/tmp/_work" go mod download
+TMPDIR="$PWD/tmp/_work" go test -race ./...
+TMPDIR="$PWD/tmp/_work" go vet ./...
+TMPDIR="$PWD/tmp/_work" go run .
+TMPDIR="$PWD/tmp/_work" go tool mygo build -platform darwin/arm64
 ```
 
 构建产物位于 `build/darwin-arm64/`，包含 `TagTune.app` 和 DMG。默认使用本机临时签名，未经过 Developer ID 签名与 Apple 公证。
 
-普通测试无需联网，FFmpeg 可用于额外的音频流对照。下列测试按需开启，联网测试会使用公开曲名访问各音乐源。APE 和 DSF 样本取自 [TagLib v2.1.1 tests/data](https://github.com/taglib/taglib/tree/v2.1.1/tests/data)。
+普通测试无需联网，FFmpeg 可用于额外的音频流对照。下列测试按需开启，联网测试会使用公开曲名访问各音乐源。测试 APE 和 DSF 前，将 [TagLib v2.1.1 tests/data](https://github.com/taglib/taglib/tree/v2.1.1/tests/data) 中的 `mac-399.ape`、`mac-399-tagged.ape`、`empty10ms.dsf` 放入 `tmp/samples/taglib/`。
 
 ```sh
-TAGTUNE_LIVE=1 go test -count=1 -run TestLive ./internal/provider ./internal/desktop
-TAGTUNE_TAGLIB_TESTDATA=/path/to/taglib/tests/data go test -count=1 -run TestTagLibSamples ./internal/audio
-TAGTUNE_PREVIEWS="$PWD/build/previews" go test -count=1 -run 'TestRender|TestMatchCoverPreview' ./internal/desktop
-go test -bench BenchmarkScan -benchmem -run '^$' ./internal/editor
+TMPDIR="$PWD/tmp/_work" TAGTUNE_LIVE=1 go test -count=1 -run TestLive ./internal/provider ./internal/desktop
+TMPDIR="$PWD/tmp/_work" TAGTUNE_TAGLIB_TESTDATA="$PWD/tmp/samples/taglib" go test -count=1 -run TestTagLibSamples ./internal/audio
+TMPDIR="$PWD/tmp/_work" TAGTUNE_PREVIEWS="$PWD/tmp/previews/current" go test -count=1 -run 'TestRender|TestMatchCoverPreview' ./internal/desktop
+TMPDIR="$PWD/tmp/_work" go test -bench BenchmarkScan -benchmem -run '^$' ./internal/editor
 ```
