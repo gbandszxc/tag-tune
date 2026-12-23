@@ -1,0 +1,229 @@
+# 发版流水线：手动触发、指定版本号、幂等覆盖、五路构建六个目标
+# 用法：仓库 Actions → Release → Run workflow → 输入版本号（semver，如 0.1.5）
+# 前置：mygo.json 的 version 与 docs/releases/<版本>.md 已提交到 main
+# 产物：Windows amd64/arm64 NSIS setup exe、macOS universal/arm64 DMG、
+#       Linux amd64/arm64 deb + rpm（TagTune 为 MyGo Native UI，无前端构建步骤）
+# 说明：应用内检查更新读取 GitHub Release 的安装包资产名，不依赖 MyGo 更新签名清单。
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（semver，如 0.1.5）'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ github.event.inputs.version }}
+
+jobs:
+  validate:
+    name: 校验版本号与发布说明
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: semver、配置版本与发布说明校验
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; then
+            echo "::error::版本号不合法：'$VERSION'（期望 semver，如 0.1.5）"
+            exit 1
+          fi
+          configured=$(jq -r '.version' mygo.json)
+          if [ "$configured" != "$VERSION" ]; then
+            echo "::error::mygo.json 的 version（$configured）与输入版本（$VERSION）不一致，请先提交版本变更。"
+            exit 1
+          fi
+          if [ ! -f "docs/releases/$VERSION.md" ]; then
+            echo "::error::缺少发布说明 docs/releases/$VERSION.md。"
+            exit 1
+          fi
+          echo "本次发布：v$VERSION"
+
+  test:
+    name: 测试（${{ matrix.id }}）
+    needs: validate
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: linux-amd64
+            os: ubuntu-22.04
+          - id: windows-amd64
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: 运行离线核心测试
+        run: go test -count=1 ./internal/audio ./internal/editor ./internal/update
+
+  build:
+    name: 构建（${{ matrix.id }}）
+    needs: [validate, test]
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: windows-amd64
+            os: windows-latest
+            targets: windows/amd64
+          - id: windows-arm64
+            os: windows-latest
+            targets: windows/arm64
+          - id: macos
+            os: macos-15-intel
+            targets: darwin/universal,darwin/arm64
+          - id: linux-amd64
+            os: ubuntu-22.04
+            targets: linux/amd64
+          - id: linux-arm64
+            os: ubuntu-22.04-arm
+            targets: linux/arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      BUILD_TARGETS: ${{ matrix.targets }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # mygo build 首次需要 NSIS 时下载到 %LOCALAPPDATA%\mygo，缓存它。
+      - name: 缓存 NSIS
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\mygo\nsis-*
+          key: nsis-${{ hashFiles('go.sum') }}
+
+      - name: mygo build
+        shell: bash
+        run: go tool mygo build -platform "$BUILD_TARGETS" -version "$VERSION"
+
+      - name: 收集发布资产
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          shopt -s nullglob
+          IFS=, read -r -a targets <<< "$BUILD_TARGETS"
+          for target in "${targets[@]}"; do
+            target_id="${target//\//-}"
+            stage="build/$target_id"
+            installers=("$stage"/*.dmg "$stage"/*-setup-*.exe "$stage"/*.deb "$stage"/*.rpm)
+            if [[ -z "${installers[0]:-}" ]]; then
+              echo "::error::$target 没有生成安装包"
+              exit 1
+            fi
+            cp -v "${installers[@]}" dist/
+          done
+          ls -la dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.id }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: 发布 Release（幂等覆盖）
+    needs: [validate, build]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 覆盖式发布 v${{ env.VERSION }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v$VERSION"
+          BASE="${{ github.server_url }}/${{ github.repository }}/releases/download/$TAG"
+          # 幂等：先删同名 Release（连带 Tag），同版本号重复执行即整体覆盖
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          git push origin ":refs/tags/$TAG" || true
+          sleep 3
+          ls -la dist/
+
+          BODY="release-body.md"
+          cp "docs/releases/$VERSION.md" "$BODY"
+
+          # 先建 Release，再读回平台实际存储的资产名生成安装包表格
+          gh release create "$TAG" \
+            --target "$GITHUB_SHA" \
+            --title "TagTune v$VERSION" \
+            --notes-file "$BODY" \
+            --latest \
+            dist/*
+          ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+
+          link() {
+            if printf '%s\n' "$ASSETS" | grep -Fqx -- "$1"; then
+              printf '[%s](%s/%s)' "$2" "$BASE" "$1"
+            else
+              printf '—'
+            fi
+          }
+
+          WIN_X64="tagtune-setup-${VERSION}-amd64.exe"
+          WIN_ARM64="tagtune-setup-${VERSION}-arm64.exe"
+          MAC_UNIVERSAL="tagtune-${VERSION}.dmg"
+          MAC_ARM64="tagtune-${VERSION}-arm64.dmg"
+          DEB_X64="tagtune_${VERSION}_amd64.deb"
+          DEB_ARM64="tagtune_${VERSION}_arm64.deb"
+          RPM_X64="tagtune-${VERSION}-1.x86_64.rpm"
+          RPM_ARM64="tagtune-${VERSION}-1.aarch64.rpm"
+
+          {
+            cat "$BODY"
+            echo
+            echo "## 安装包"
+            echo
+            echo "| 架构 | Windows | macOS | Linux |"
+            echo "| --- | --- | --- | --- |"
+            printf '| x86-64 (64-bit) | %s | %s | %s · %s |\n' \
+              "$(link "$WIN_X64" EXE)" \
+              "$(link "$MAC_UNIVERSAL" '通用 DMG')" \
+              "$(link "$DEB_X64" deb)" \
+              "$(link "$RPM_X64" rpm)"
+            printf '| ARM64 | %s | %s | %s · %s |\n' \
+              "$(link "$WIN_ARM64" EXE)" \
+              "$(link "$MAC_ARM64" DMG)" \
+              "$(link "$DEB_ARM64" deb)" \
+              "$(link "$RPM_ARM64" rpm)"
+            echo
+            echo "macOS 通用 DMG 同时支持 Intel 与 Apple Silicon；ARM64 一行另给 Apple Silicon 专用包。未配置 Apple Developer ID 时使用 ad hoc 签名，首次打开可能需要在系统设置中确认。"
+            echo "Windows 安装包为当前用户安装，未签名，可能出现 SmartScreen 提示。"
+            echo "Linux 包要求 GTK 4.14+；deb / rpm 按系统包管理器安装。"
+            echo
+          } > release-notes.md
+
+          cat release-notes.md
+          gh release edit "$TAG" --notes-file release-notes.md
