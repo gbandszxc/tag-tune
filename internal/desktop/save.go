@@ -1,9 +1,7 @@
 package desktop
 
 import (
-	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -41,18 +39,44 @@ func shown(s string) string {
 
 func (a *workspace) reviewPanel(panel ui.Element, mode string) {
 	rows := a.pendingChanges()
-	title := fmt.Sprintf("保存并覆盖 %d 首曲目的现有信息？", len(rows))
-	if mode == "saveAndQuit" {
-		title = fmt.Sprintf("保存并覆盖 %d 首曲目的现有信息后退出？", len(rows))
+	renames := 0
+	hasEdits := false
+	for _, d := range rows {
+		if d.Filename != "" {
+			renames++
+		}
+		if len(d.Changes) != 0 || d.Cover != nil {
+			hasEdits = true
+		}
 	}
-	panel.Label("确认覆盖").Style(s.Width(740), s.MaxWidth(740), s.Height(518))
-	ui.Text(title).Style(heading)
-	ui.Text("以下更改将写入原文件，包括当前筛选之外的草稿。每次写入保留上一次标签和封面的完整备份。").Style(muted)
+	title := fmt.Sprintf("保存并覆盖 %d 首曲目的现有信息", len(rows))
+	detail := "以下更改将写入原文件，包括当前筛选之外的草稿。每次写入保留上一次标签和封面的完整备份。"
+	note := "备份存放在同目录的 .tagtune-backups"
+	button := "确认覆盖并保存"
+	switch {
+	case !hasEdits:
+		title = fmt.Sprintf("更改 %d 个文件名", renames)
+		detail = "仅重命名，不转码，不改写音频或标签。清单包括筛选之外的草稿，已有备份会同步改名。"
+		note = "遇到同名文件或备份将跳过该项，保留草稿"
+		button = "确认重命名"
+	case renames > 0:
+		title = fmt.Sprintf("保存 %d 首曲目的更改并重命名 %d 个文件", len(rows), renames)
+		detail = "包括筛选之外的草稿。标签和封面会覆盖原文件中的相应内容并保留备份。重命名不会转码。"
+	}
+	if mode == "saveAndQuit" {
+		title += "后退出"
+	}
+	panel.Label(title).Style(s.Width(740), s.MaxWidth(740), s.Height(518))
+	ui.Text(title + "？").Style(heading)
+	ui.Text(detail).Style(muted)
 	rule()
 	ui.List(rows, func(d *editor.Draft) *editor.Draft { return d }, func(d *editor.Draft, _ ui.ListRow) {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(0, 0, 12, 0), s.Gap(6)).Children(func() {
 			ui.Text(d.Original.Path).Style(oneLine, s.FontWeight(s.Semibold)).Tooltip(d.Original.Path)
 			for _, change := range d.Diff() {
+				if change.Field == "FILENAME" && filepath.Ext(change.Before) != filepath.Ext(change.After) {
+					ui.Text("扩展名  "+extensionChange(d.Original)).Style(s.FontWeight(s.Medium), oneLine).Tooltip(formatDetails(d))
+				}
 				ui.Row().Style(line).Children(func() {
 					ui.Text(fieldName(change.Field)).Style(s.Width(96), oneLine, muted).Tooltip(change.Field)
 					ui.Text(shown(change.Before)).Style(grow, oneLine).Tooltip(shown(change.Before))
@@ -64,10 +88,10 @@ func (a *workspace) reviewPanel(panel ui.Element, mode string) {
 		})
 	}).RowHeight(0).Style(grow, s.Width(s.Fill)).Label("全部待保存更改")
 	ui.Row().Style(line).Children(func() {
-		ui.Text("备份存放在同目录的 .tagtune-backups").Style(small)
+		ui.Text(note).Style(small)
 		ui.Spacer()
 		ui.Button("取消").OnClick(a.dismiss)
-		ui.PrimaryButton("确认覆盖并保存").Disabled(a.scanning).OnClick(func() {
+		ui.PrimaryButton(button).Disabled(a.scanning).OnClick(func() {
 			if a.modal.Peek() != mode || a.writing.Peek() || a.scanning.Peek() {
 				return
 			}
@@ -121,14 +145,11 @@ func commit(d *editor.Draft, restore bool) (audio.Track, error) {
 		return audio.Restore(d.Original)
 	}
 	if d.Filename != "" {
-		next := filepath.Join(filepath.Dir(d.Original.Path), d.Filename)
-		for _, path := range []string{next, audio.BackupPath(next)} {
-			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-				if err != nil {
-					return audio.Track{}, err
-				}
-				return audio.Track{}, fmt.Errorf("文件或备份已经存在：%s", path)
-			}
+		if len(d.Changes) == 0 && d.Cover == nil {
+			return audio.Rename(d.Original, d.Filename)
+		}
+		if err := d.Original.ValidateRename(d.Filename); err != nil {
+			return audio.Track{}, err
 		}
 	}
 	t, err := audio.Save(d.Original, d.Changes, d.Cover)
@@ -140,10 +161,7 @@ func commit(d *editor.Draft, restore bool) (audio.Track, error) {
 	}
 	renamed, err := audio.Rename(t, d.Filename)
 	if err != nil {
-		if len(d.Changes) > 0 || d.Cover != nil {
-			return t, fmt.Errorf("标签已保存，改名失败：%w", err)
-		}
-		return audio.Track{}, err
+		return t, fmt.Errorf("文件内容已保存，改名失败：%w", err)
 	}
 	return renamed, nil
 }
@@ -152,7 +170,7 @@ func (a *workspace) write(rows []*editor.Draft, restore bool) {
 	quitAfterSave := a.modal.Peek() == "saveAndQuit" && !restore
 	a.writing.Set(true)
 	a.dismiss()
-	a.status.Set("正在校验音频并写入…")
+	a.status.Set("正在保存更改…")
 	go func() {
 		results := make([]result, 0, len(rows))
 		for i, d := range rows {

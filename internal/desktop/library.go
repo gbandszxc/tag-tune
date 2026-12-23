@@ -17,15 +17,40 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-var columns = []ui.TableColumn{
-	{Title: "标题", ID: "TITLE", MinWidth: 130, Sortable: true},
-	{Title: "艺术家", ID: "ARTIST", MinWidth: 130, Sortable: true},
-	{Title: "专辑", ID: "ALBUM", MinWidth: 130, Sortable: true},
-	{Title: "音轨", ID: "TRACKNUMBER", Width: 62, Align: s.End, Sortable: true},
-	{Title: "时长", ID: "DURATION", Width: 68, Align: s.End, Sortable: true},
-	{Title: "格式", ID: "FORMAT", Width: 72, Sortable: true},
-	{Title: "文件名", ID: "FILENAME", Width: 240, Sortable: true},
-	{Title: "目录", ID: "DIR", Width: 260, Sortable: true},
+const (
+	filterAll = iota
+	filterDirty
+	filterMissingCover
+	filterDuplicates
+	filterExtensions
+)
+
+type tableLayout struct {
+	extensions, paths bool
+}
+
+func (l tableLayout) columns() []ui.TableColumn {
+	cols := []ui.TableColumn{
+		{Title: "标题", ID: "TITLE", MinWidth: 112, Sortable: true},
+		{Title: "艺术家", ID: "ARTIST", MinWidth: 100, Sortable: true},
+	}
+	if l.extensions {
+		cols = append(cols,
+			ui.TableColumn{Title: "封装与编码", ID: "CONTAINER", Width: 136, Sortable: true},
+			ui.TableColumn{Title: "扩展名", ID: "EXTENSION", Width: 136, Sortable: true})
+	} else {
+		cols = append(cols,
+			ui.TableColumn{Title: "专辑", ID: "ALBUM", MinWidth: 112, Sortable: true},
+			ui.TableColumn{Title: "音轨", ID: "TRACKNUMBER", Width: 62, Align: s.End, Sortable: true},
+			ui.TableColumn{Title: "时长", ID: "DURATION", Width: 68, Align: s.End, Sortable: true},
+			ui.TableColumn{Title: "格式", ID: "FORMAT", Width: 96, Sortable: true})
+	}
+	if l.paths {
+		cols = append(cols,
+			ui.TableColumn{Title: "文件名", ID: "FILENAME", Width: 240, Sortable: true},
+			ui.TableColumn{Title: "目录", ID: "DIR", Width: 260, Sortable: true})
+	}
+	return cols
 }
 
 func duration(t time.Duration) string {
@@ -66,6 +91,10 @@ func cellValue(d *editor.Draft, key string) string {
 		return trackTitle(d)
 	case "FORMAT":
 		return formatLabel(d.Original)
+	case "CONTAINER":
+		return containerLabel(d.Original)
+	case "EXTENSION":
+		return extensionChange(d.Original)
 	case "DURATION":
 		return duration(d.Original.Duration)
 	case "FILENAME":
@@ -80,21 +109,27 @@ func (a *workspace) filtered() []*editor.Draft {
 	rows := a.files.Get()
 	mode := a.filter.Get()
 	q := strings.ToLower(strings.TrimSpace(a.query.Get()))
-	if mode == 0 && q == "" {
+	if mode == filterAll && q == "" {
 		return rows
 	}
 	a.inspector.Get()
 	var dup map[*editor.Draft]bool
-	if mode == 3 {
+	if mode == filterDuplicates {
 		dup = editor.Duplicates(rows)
 	}
 	var visible []*editor.Draft
 	for _, d := range rows {
-		if mode == 1 && !d.Dirty() || mode == 2 && d.HasCover() || mode == 3 && !dup[d] {
+		if mode == filterDirty && !d.Dirty() ||
+			mode == filterMissingCover && d.HasCover() ||
+			mode == filterDuplicates && !dup[d] ||
+			mode == filterExtensions && !d.Original.ExtensionMismatch() {
 			continue
 		}
-		if q != "" && !strings.Contains(strings.ToLower(strings.Join([]string{d.Name(), d.Value("TITLE"), d.Value("ARTIST"), d.Value("ALBUM")}, " ")), q) {
-			continue
+		if q != "" {
+			fields := []string{filepath.Base(d.Original.Path), d.Filename, d.Value("TITLE"), d.Value("ARTIST"), d.Value("ALBUM")}
+			if !strings.Contains(strings.ToLower(strings.Join(fields, " ")), q) {
+				continue
+			}
 		}
 		visible = append(visible, d)
 	}
@@ -131,7 +166,7 @@ func (a *workspace) library() {
 		return rows
 	}, nil)
 	ui.WatchFunc(visible.Get, func(rows, _ []*editor.Draft) {
-		if a.selection.PeekLen() == 0 || a.query.Peek() == "" && a.filter.Peek() == 0 {
+		if a.selection.PeekLen() == 0 || a.query.Peek() == "" && a.filter.Peek() == filterAll {
 			return
 		}
 		keep := make([]*editor.Draft, 0, a.selection.PeekLen())
@@ -142,16 +177,29 @@ func (a *workspace) library() {
 		}
 		a.selection.Replace(keep...)
 	}, nil)
-	ui.Column().Style(fill, s.Overflow(s.Clip)).Children(func() {
+	panel := ui.Column().Style(fill, s.Overflow(s.Clip))
+	size := panel.Size()
+	panel.Children(func() {
 		ui.Row().Style(line, s.Padding(11, 14), s.Gap(12)).Children(func() {
 			a.search = ui.SearchField(a.query)
 			a.search.Placeholder(func() string {
-				if a.ctx.Size().Get().Width < 1080 {
+				if size.Get().Width < 728 {
 					return "搜索曲目"
 				}
 				return "搜索标题、艺术家、专辑或文件名"
 			}).Label("搜索曲目").Style(grow, s.Height(30))
-			ui.Segmented(a.filter, "全部", "待保存", "缺封面", "疑似重复").Label("筛选曲目")
+			filters := []string{"全部", "待保存", "缺封面", "疑似重复", "扩展名异常"}
+			ui.Show(func() bool { return size.Get().Width >= 610 }, func() {
+				ui.Segmented(a.filter, filters...).Label("筛选曲目")
+			}, func() {
+				ui.DynamicOn(a.filter.Get, func(mode int) {
+					ui.MenuButton(filters[mode], func(m *ui.Menu) {
+						for i, label := range filters {
+							m.Item(label).Checked(i == mode).OnClick(func() { a.filter.Set(i) })
+						}
+					}).Label("筛选曲目")
+				})
+			})
 			ui.MenuButton("管理", func(m *ui.Menu) {
 				m.Item("全选可见曲目").OnClick(a.selectVisible)
 				m.Item("取消选择").OnClick(func() { a.selection.Clear() })
@@ -161,13 +209,15 @@ func (a *workspace) library() {
 			}).Disabled(a.writing)
 		})
 		rule()
+		a.extensionBar(visible)
 		ui.Show(func() bool { return len(table.Get()) > 0 }, func() {
-			ui.DynamicOn(paths.Get, func(showPaths bool) {
-				cols := columns
-				if !showPaths {
-					cols = columns[:len(columns)-2]
-				}
-				ui.Table(table, func(d *editor.Draft) *editor.Draft { return d }, cols, a.cell).
+			ui.DynamicOn(func() tableLayout {
+				return tableLayout{extensions: a.filter.Get() == filterExtensions, paths: paths.Get()}
+			}, func(layout tableLayout) {
+				cols := layout.columns()
+				ui.Table(table, func(d *editor.Draft) *editor.Draft { return d }, cols, func(d *editor.Draft, i int) {
+					a.cell(d, cols[i].ID)
+				}).
 					RowHeight(34).Sort(order).SelectMany(a.selection).DragSelect().
 					CellMenu(func(m *ui.Menu, _ *editor.Draft, _ int) { a.rowMenu(m) }).
 					RowLabel(trackTitle).Style(grow, s.Width(s.Fill)).Label("音乐列表")
@@ -182,27 +232,30 @@ func trackIndex(d *editor.Draft) int {
 	return n
 }
 
-func (a *workspace) cell(d *editor.Draft, col int) {
-	if col == 0 {
+func (a *workspace) cell(d *editor.Draft, key string) {
+	if key == "TITLE" {
 		ui.Show(func() bool { return a.dirty.Has(d) }, func() {
 			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(s.Palette.Warning)).Tooltip("待保存")
 		})
 	}
+	if key == "FORMAT" || key == "CONTAINER" {
+		ui.Dynamic(func() {
+			a.inspector.Get()
+			if d.Original.ExtensionMismatch() {
+				extensionIcon(d.NeedsExtensionFix()).Tooltip(formatDetails(d))
+			}
+		})
+	}
 	cell := ui.Text(func() string {
 		a.revision.Get()
-		return cellValue(d, columns[col].ID)
+		return cellValue(d, key)
 	}).Style(oneLine)
-	if col == 0 {
+	if key == "TITLE" {
 		cell.Tooltip(func() string { a.revision.Get(); return trackTitle(d) + "\n" + d.Original.Path })
-	} else if columns[col].ID == "FORMAT" {
+	} else if key == "FORMAT" || key == "CONTAINER" {
 		cell.Tooltip(func() string {
 			a.revision.Get()
-			t := d.Original
-			container := strings.ToUpper(t.Format)
-			if t.Codec != "" && !strings.EqualFold(container, t.Codec) {
-				return container + " · " + strings.ToUpper(t.Codec)
-			}
-			return formatLabel(t)
+			return formatDetails(d)
 		})
 	} else {
 		cell.TooltipTruncated()
@@ -216,6 +269,8 @@ func (a *workspace) rowMenu(m *ui.Menu) {
 			mygo.Shell.ShowItemInFolder(rows[0].Original.Path)
 		}
 	})
+	m.Item("修正所选扩展名").Disabled(a.scanning.Peek() || !slices.ContainsFunc(a.selection.PeekKeys(), (*editor.Draft).NeedsExtensionFix)).
+		OnClick(func() { a.fixExtensions(a.selection.PeekKeys()) })
 	m.Item("恢复上次保存前的备份…").Disabled(n != 1 || a.scanning.Peek()).OnClick(a.askRestore)
 	m.Item("放弃所选草稿…").Disabled(n == 0).OnClick(a.discard)
 	m.Separator()
@@ -235,7 +290,7 @@ func (a *workspace) empty() {
 		}, func() {
 			ui.Icon(iconMatch).Style(s.Width(34), s.Height(34), muted)
 			ui.Text("没有符合条件的曲目").Style(heading)
-			ui.Button("显示全部").OnClick(func() { a.query.Set(""); a.filter.Set(0) })
+			ui.Button("显示全部").OnClick(func() { a.query.Set(""); a.filter.Set(filterAll) })
 		})
 	})
 }

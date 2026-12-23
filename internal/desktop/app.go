@@ -44,7 +44,7 @@ func newWorkspace() *workspace {
 		revision:  ui.NewSignal(0),
 		inspector: ui.NewSignal(0),
 		tab:       ui.NewSignal(0),
-		filter:    ui.NewSignal(0),
+		filter:    ui.NewSignal(filterAll),
 		query:     ui.NewSignal(""),
 		status:    ui.NewSignal(""),
 		modal:     ui.NewSignal(""),
@@ -300,7 +300,7 @@ func (a *workspace) add(tracks []audio.Track) {
 		return
 	}
 	a.files.Set(rows)
-	if start == 0 && a.query.Peek() == "" && a.filter.Peek() == 0 {
+	if start == 0 && a.query.Peek() == "" && a.filter.Peek() == filterAll {
 		a.selection.Replace(rows[0])
 	}
 }
@@ -330,8 +330,14 @@ func (a *workspace) undo() {
 		return
 	}
 	rows := a.selection.PeekKeys()
+	count := 0
 	for _, d := range rows {
-		d.Undo()
+		if d.Undo() {
+			count++
+		}
+	}
+	if count > 0 {
+		a.status.Set(fmt.Sprintf("已撤销 %d 首曲目的上一次修改", count))
 	}
 	a.changed(rows, true)
 }

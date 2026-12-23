@@ -69,6 +69,27 @@ func TestRender(t *testing.T) {
 	tt.SetDark(true)
 	tt.Resize(920, 620)
 	snap("small")
+	for _, d := range a.selection.PeekKeys() {
+		d.Reset()
+	}
+	a.changed(a.selection.PeekKeys(), true)
+	a.add([]audio.Track{
+		{Path: "/Music/00 夜航.flac", Format: "mp4", Codec: "flac", Duration: 8953 * time.Second, SampleRate: 48000,
+			Tags: map[string][]string{"TITLE": {"夜航"}, "ARTIST": {"Mira"}, "ALBUM": {"Evening Light"}}},
+		{Path: "/Music/03 Afterglow.mp3", Format: "ogg", Codec: "opus", Duration: 305 * time.Second, SampleRate: 48000,
+			Tags: map[string][]string{"TITLE": {"Afterglow"}, "ARTIST": {"Mira"}, "ALBUM": {"Evening Light"}}},
+	})
+	a.selection.Replace(a.files.Peek()[len(names)])
+	snap("extensions-small")
+	tt.SetDark(false)
+	tt.Resize(1160, 760)
+	snap("extensions")
+	a.filter.Set(filterExtensions)
+	snap("extension-filter")
+	click(t, tt, "批量修正扩展名")
+	snap("extension-drafts")
+	a.review()
+	snap("extension-review")
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Errorf("untracked: %v", u)
 	}

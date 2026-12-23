@@ -75,7 +75,7 @@ func (a *workspace) bindInput(rows []*editor.Draft, key string, text *ui.Signal[
 		}
 		if text.Peek() != start {
 			start = text.Peek()
-			if a.query.Peek() != "" || a.filter.Peek() != 0 {
+			if a.query.Peek() != "" || a.filter.Peek() != filterAll {
 				a.files.Set(a.files.Peek())
 			}
 		}
