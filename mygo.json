@@ -2,7 +2,7 @@
   "name": "TagTune",
   "slug": "tagtune",
   "identifier": "app.tagtune.desktop",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "out": "build",
   "fileAssociations": [
     {"ext": ["mp3", "mp2", "aac", "flac", "m4a", "m4b", "ape", "wav", "ogg", "oga", "opus", "aiff", "aif", "aifc", "wv", "dsf", "wma"], "name": "音频文件", "role": "Editor"}
