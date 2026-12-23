@@ -52,7 +52,7 @@
 ## 验证、提交与维护
 
 - **重要：**Tests are evidence, not process: no TDD, quotas, or coverage targets. A committed test is admitted only when it is necessary, reusable, very likely to break under a plausible future change, and non-trivial as defined above. Verification that does not meet the bar is run once inline and never committed.
-- Go 改动先格式化并运行相关测试，交付前执行 `go test -race ./...` 和 `go vet ./...`。界面改动按 README 生成预览，在默认和最小窗口、浅色和深色下检查。打包用 `go tool mygo build -platform darwin/arm64`，版本和文件关联见 [mygo.json](mygo.json)。
+- Go 改动先格式化并运行相关测试，交付前执行 `go test -race ./...` 和 `go vet ./...`。界面改动按 README 生成预览，在默认和最小窗口、浅色和深色下检查。打包用 `go tool mygo build -platform darwin/arm64`，多平台发版由 [.github/workflows/release.yml](.github/workflows/release.yml) 处理；版本和文件关联见 [mygo.json](mygo.json)。
 - 提交前用 `git diff --cached` 和 `git diff --cached --check` 检查暂存内容，按独立功能或修复分批提交。不要夹带用户的其他改动或 `build/` 产物。交付时说明验证结果与未验证项。
 - 本文件只维护长期协作规则、文档入口和查阅方法。目录、文档标题或 MyGo 资料入口变化时修正链接。版本号和发布记录留在各自的配置与 Git 历史中。纯文档改动核对路径、章节锚点、外链及命令即可。
 

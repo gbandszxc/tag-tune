@@ -1,6 +1,6 @@
 ---
 name: TagTune
-description: 适用于 Apple Silicon Mac 的本地音乐标签编辑器，采用 MyGo Native UI。
+description: 支持 macOS、Windows 与 Linux 的中文本地音乐标签编辑器，采用 MyGo Native UI。
 spacing:
   icon-gap: "6pt"
   row-gap: "8pt"

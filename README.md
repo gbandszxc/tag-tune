@@ -1,6 +1,8 @@
 # TagTune
 
-TagTune 是面向 Apple Silicon Mac 的中文音乐标签编辑器。使用 [MyGo Native UI](https://github.com/egoist/mygo/tree/v1.0.0-beta.14/docs/ui) 和 [go-taglib](https://github.com/sentriz/go-taglib)。普通编辑在本地完成，应用运行时无需安装 Go、TagLib、FFmpeg 或其他后台服务。
+TagTune 是支持 macOS、Windows 和 Linux 的中文音乐标签编辑器。使用 [MyGo Native UI](https://github.com/egoist/mygo/tree/v1.0.0-beta.14/docs/ui) 和 [go-taglib](https://github.com/sentriz/go-taglib)。普通编辑在本地完成，应用运行时无需安装 Go、TagLib、FFmpeg 或其他后台服务。
+
+快捷键说明以 macOS 为例：Windows 和 Linux 使用 Ctrl 替代 ⌘、Shift 替代 ⇧。
 
 ## 开始整理
 
@@ -65,13 +67,13 @@ TagTune 是面向 Apple Silicon Mac 的中文音乐标签编辑器。使用 [MyG
 
 点击「检查更新」或直接选择「TagTune → 检查更新…」才会访问 [GitHub 发布页](https://github.com/gbandszxc/tag-tune/releases)，不发送曲库信息。关闭对话框或按 Esc 可取消检查。发现适用的新版本后，点「查看发布页」自行下载，不会自动替换应用。
 
-检查先读取 GitHub 最新正式版，缺少本机架构安装包时再查看发布列表首页。只接受高于当前版本的三段式稳定标签（如 `v1.2.3` 或 `1.2.3`），并核对附件名（如 `tagtune-1.2.3-arm64.dmg`）。未发布、没有适用的新版和检查失败会分别提示。
+检查先读取 GitHub 最新正式版，缺少当前平台安装包时再查看发布列表首页。只接受高于当前版本的三段式稳定标签（如 `v1.2.3` 或 `1.2.3`），并核对当前平台的附件名：macOS 为 `tagtune-<版本>-arm64.dmg` 或 `tagtune-<版本>.dmg`，Windows 为 `tagtune-setup-<版本>-<架构>.exe`，Linux 为 `tagtune_<版本>_<架构>.deb`。未发布、没有适用的新版和检查失败会分别提示。
 
 ## 文件保护与限制
 
 - 支持 MP3、MP2、ADTS AAC、FLAC、APE、WAV、AIFF、WavPack、WMA、DSF，以及 Ogg 容器中的 Vorbis、Opus 和 FLAC，MP4 音频容器中的 AAC、ALAC 和 [FLAC](https://github.com/xiph/flac/blob/master/doc/isoflac.txt)。表格显示实际识别的格式，指向格式栏可查看容器和编码。
 - 写入标签和封面保留原文件名、扩展名和编码。带视频轨的 MP4、ASF 会被跳过。部分 WMA 文件无法保存多值艺术家或自定义字段。分片 MP4 如果使用无法安全移动的绝对偏移，保存时会取消覆盖。
-- 确认写入标签或封面后，TagTune 在原目录的隐藏备份目录里创建工作副本，优先使用 APFS 克隆。写入后回读标签和内嵌图片，比较音频数据摘要与技术参数，再通过 macOS 的原子交换替换文件。检测到原件已被其他程序修改、回读不一致或卷不支持所需操作时会拒绝覆盖。
+- 确认写入标签或封面后，TagTune 在原目录的隐藏备份目录里创建工作副本，macOS 优先使用 APFS 克隆，Linux 优先使用 reflink。写入后回读标签和内嵌图片，比较音频数据摘要与技术参数，再通过系统原子替换完成写入：macOS 和 Linux 使用原子交换，Windows 使用 ReplaceFile。检测到原件已被其他程序修改、回读不一致或卷不支持所需操作时会拒绝覆盖。
 - 每首保存过标签或封面的曲目保留一份最近的完整原件，位于同级 `.tagtune-backups/`。右键曲目选择「恢复上次保存前的备份」并确认可交换当前文件与备份。恢复保留当前文件名。罕见私有帧和格式扩展无法穷尽验证，珍贵曲库仍应独立备份。
 - 批量保存按文件处理，已成功的曲目不会因其他文件失败而撤回。单曲同时改标签与文件名时先写标签再改名，若后一步失败，改名会保留为草稿。
 
@@ -109,6 +111,8 @@ TMPDIR="$PWD/tmp/_work" go tool mygo build -platform darwin/arm64
 ```
 
 构建产物位于 `build/darwin-arm64/`，包含 `TagTune.app` 和 DMG。默认使用本机临时签名，未经过 Developer ID 签名与 Apple 公证。
+
+CI 使用 `.github/workflows/release.yml` 为 macOS 通用与 Apple Silicon、Windows x64 / ARM64、Linux x64 / ARM64 生成安装包。在仓库 Actions 手动运行 Release 并输入版本号，工作流先核对 `mygo.json` 与 `docs/releases/<版本>.md`，再构建并在全部成功后覆盖发布 `v<版本>` Release。Linux 包要求系统提供 GTK 4.14+；Windows 安装包未签名；未配置 Apple Developer ID 时 macOS 包使用 ad hoc 签名。
 
 普通测试无需联网，FFmpeg 可用于额外的音频流对照。下列测试按需开启，联网测试会使用公开曲名访问各音乐源，并检查 GitHub 发布页。测试 APE 和 DSF 前，将 [TagLib v2.1.1 tests/data](https://github.com/taglib/taglib/tree/v2.1.1/tests/data) 中的 `mac-399.ape`、`mac-399-tagged.ape`、`empty10ms.dsf` 放入 `tmp/samples/taglib/`。
 
