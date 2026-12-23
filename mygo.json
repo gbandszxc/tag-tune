@@ -3,6 +3,7 @@
   "slug": "tagtune",
   "identifier": "app.tagtune.desktop",
   "version": "0.1.5",
+  "license": "MIT",
   "out": "build",
   "linux": {"webview": false},
   "fileAssociations": [
