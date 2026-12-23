@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"go.senan.xyz/taglib"
@@ -29,6 +28,7 @@ type Track struct {
 
 	images []taglib.ImageDesc
 	info   os.FileInfo
+	stamp  fileStamp
 	mp4    *mp4Info
 }
 
@@ -54,7 +54,7 @@ func Read(path string) (track Track, err error) {
 	}
 	track = Track{
 		Path: path, Size: info.Size(), ModTime: info.ModTime(),
-		Format: kind.format, Codec: kind.codec, info: info,
+		Format: kind.format, Codec: kind.codec, info: info, stamp: newStamp(path, info),
 	}
 	if kind.format == "mp4" {
 		track.mp4, err = probeMP4(f, info.Size())
@@ -108,7 +108,7 @@ func (t Track) check() error {
 	if err != nil {
 		return err
 	}
-	if current.info.Sys().(*syscall.Stat_t).Ctimespec != t.info.Sys().(*syscall.Stat_t).Ctimespec {
+	if current.stamp != t.stamp {
 		return ErrChanged
 	}
 	return nil
@@ -164,8 +164,10 @@ func (t Track) metadataPath() (string, func(), error) {
 	}
 	alias := filepath.Join(dir, "track"+ext)
 	if err := os.Symlink(abs, alias); err != nil {
-		os.Remove(dir)
-		return "", nil, err
+		if copyErr := copyFile(abs, alias, 0600); copyErr != nil {
+			os.Remove(dir)
+			return "", nil, errors.Join(err, copyErr)
+		}
 	}
 	return alias, func() {
 		os.Remove(alias)

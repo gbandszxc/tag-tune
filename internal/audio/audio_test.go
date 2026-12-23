@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -59,7 +60,7 @@ func TestPreserveSecondaryArtworkAndTags(t *testing.T) {
 		}
 	}
 	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0640 {
+	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0640 {
 		t.Fatalf("permissions changed: %v", err)
 	}
 }
@@ -192,7 +193,7 @@ func TestNoSymlinkWrites(t *testing.T) {
 	path := wave(t)
 	link := filepath.Join(filepath.Dir(path), "linked.wav")
 	if err := os.Symlink(path, link); err != nil {
-		t.Fatal(err)
+		t.Skipf("当前环境无法创建符号链接：%v", err)
 	}
 	if _, err := Read(link); err == nil {
 		t.Fatal("symlink accepted")
