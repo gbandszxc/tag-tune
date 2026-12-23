@@ -41,7 +41,7 @@ func TestRender(t *testing.T) {
 	names := []string{"Blue Horizon", "光の向こう", "风经过的路", "Sea of Glass", "海辺のカフェ", "Spring, Again", "天色将晚 (Instrumental)", "雨上がり", "Reflections", "晴れのち晴れ", "New Moon"}
 	for i, title := range names {
 		path := fmt.Sprintf("/Music/%02d %s.flac", i+1, title)
-		a.add([]audio.Track{{Path: path, Duration: time.Duration(170+i*11) * time.Second, SampleRate: 44100, Tags: map[string][]string{
+		a.add([]audio.Track{{Path: path, Format: "flac", Duration: time.Duration(170+i*11) * time.Second, SampleRate: 44100, Tags: map[string][]string{
 			"TITLE": {title}, "ARTIST": {"Mira"}, "ALBUM": {"Distant Light"}, "GENRE": {"Alternative"}, "DATE": {"2026"}, "TRACKNUMBER": {fmt.Sprint(i + 1)},
 		}}})
 	}

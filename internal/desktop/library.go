@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"tagtune/internal/audio"
 	"tagtune/internal/editor"
 
 	"github.com/egoist/mygo"
@@ -29,7 +30,34 @@ var columns = []ui.TableColumn{
 
 func duration(t time.Duration) string {
 	n := int(t.Round(time.Second).Seconds())
+	if n >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", n/3600, n/60%60, n%60)
+	}
 	return fmt.Sprintf("%d:%02d", n/60, n%60)
+}
+
+func formatLabel(t audio.Track) string {
+	switch t.Format {
+	case "asf":
+		return "WMA"
+	case "wavpack":
+		return "WavPack"
+	case "mp4", "ogg", "mpeg":
+		switch t.Codec {
+		case "opus":
+			return "Opus"
+		case "vorbis":
+			return "Vorbis"
+		case "":
+			return strings.ToUpper(t.Format)
+		default:
+			return strings.ToUpper(t.Codec)
+		}
+	case "":
+		return "未知"
+	default:
+		return strings.ToUpper(t.Format)
+	}
 }
 
 func cellValue(d *editor.Draft, key string) string {
@@ -37,7 +65,7 @@ func cellValue(d *editor.Draft, key string) string {
 	case "TITLE":
 		return trackTitle(d)
 	case "FORMAT":
-		return strings.ToUpper(strings.TrimPrefix(filepath.Ext(d.Name()), "."))
+		return formatLabel(d.Original)
 	case "DURATION":
 		return duration(d.Original.Duration)
 	case "FILENAME":
@@ -166,6 +194,16 @@ func (a *workspace) cell(d *editor.Draft, col int) {
 	}).Style(oneLine)
 	if col == 0 {
 		cell.Tooltip(func() string { a.revision.Get(); return trackTitle(d) + "\n" + d.Original.Path })
+	} else if columns[col].ID == "FORMAT" {
+		cell.Tooltip(func() string {
+			a.revision.Get()
+			t := d.Original
+			container := strings.ToUpper(t.Format)
+			if t.Codec != "" && !strings.EqualFold(container, t.Codec) {
+				return container + " · " + strings.ToUpper(t.Codec)
+			}
+			return formatLabel(t)
+		})
 	} else {
 		cell.TooltipTruncated()
 	}

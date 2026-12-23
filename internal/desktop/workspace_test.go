@@ -18,6 +18,7 @@ import (
 	"tagtune/internal/editor"
 	"tagtune/internal/testaudio"
 
+	"github.com/egoist/mygo/apptest"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -74,6 +75,33 @@ func (b *blockedHTTP) RoundTrip(*http.Request) (*http.Response, error) {
 func TestOfflineDropAndConfirmedSave(t *testing.T) {
 	path, initial := sample(t)
 	checkOfflineEdit(t, path, initial)
+}
+
+func TestImportWithoutAudioExtension(t *testing.T) {
+	apptest.Reset()
+	a, tt := tester(t)
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "无后缀"), filepath.Join(dir, "曲目.jpg")
+	for _, path := range []string{first, second} {
+		if err := os.WriteFile(path, testaudio.WAV(8000), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apptest.AnswerOpen([]string{first})
+	a.pick(false)
+	until(t, tt, func() bool { return len(a.files.Peek()) == 1 && !a.scanning.Peek() })
+	if len(apptest.Dialogs()[0].Open.Filters) != 0 || !tt.HasText("WAV") {
+		t.Fatal(tt.Texts())
+	}
+	if !tt.DropFiles(ui.Point{X: 62, Y: 112}, second) {
+		t.Fatal("封面区域拒绝了音频拖入")
+	}
+	until(t, tt, func() bool { return len(a.files.Peek()) == 2 && !a.scanning.Peek() })
+	for _, d := range a.files.Peek() {
+		if d.Dirty() || d.HasCover() || cellValue(d, "FORMAT") != "WAV" {
+			t.Fatal(d.Original)
+		}
+	}
 }
 
 func TestDropFragmentedFLAC(t *testing.T) {

@@ -7,7 +7,6 @@ import (
 	"image"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -110,13 +109,11 @@ func (a *workspace) dropCover(rows []*editor.Draft, paths []string) {
 		a.enqueue(paths)
 		return
 	}
-	switch strings.ToLower(filepath.Ext(paths[0])) {
-	case ".jpg", ".jpeg", ".png", ".gif":
-	default:
-		a.enqueue(paths)
-		return
-	}
 	go func() {
+		if !imageFile(paths[0]) {
+			a.ctx.Post(func() { a.enqueue(paths) })
+			return
+		}
 		b, err := readLocal(paths[0], 32<<20)
 		if err == nil {
 			_, err = thumbnail(b)
@@ -131,6 +128,24 @@ func (a *workspace) dropCover(rows []*editor.Draft, paths []string) {
 			}
 		})
 	}()
+}
+
+func imageFile(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var header [8]byte
+	if _, err := io.ReadFull(f, header[:]); err != nil {
+		return false
+	}
+	return string(header[:]) == "\x89PNG\r\n\x1a\n" || string(header[:3]) == "\xff\xd8\xff" ||
+		string(header[:6]) == "GIF87a" || string(header[:6]) == "GIF89a"
 }
 
 func hasArtwork(rows []*editor.Draft) bool {

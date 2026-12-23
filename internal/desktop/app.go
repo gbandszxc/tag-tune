@@ -214,9 +214,6 @@ func (a *workspace) confirm(message, detail, action string, ok func()) {
 
 func (a *workspace) pick(directory bool) {
 	opts := mygo.OpenDialogOptions{Parent: a.window, Title: "添加音乐", Multiple: true, Directory: directory}
-	if !directory {
-		opts.Filters = []mygo.FileFilter{{Name: "音乐", Extensions: []string{"mp3", "m4a", "flac", "wav", "ape", "ogg", "opus", "aif", "aiff", "dsf", "wv", "wma"}}}
-	}
 	go func() {
 		paths, err := mygo.Dialog.Open(opts)
 		a.ctx.Post(func() {
