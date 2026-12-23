@@ -138,11 +138,15 @@ func (a *workspace) matchPanel(panel ui.Element) {
 }
 
 func (a *workspace) compare(ctx context.Context, d *editor.Draft, c *provider.Candidate, working *ui.Signal[bool], msg *ui.Signal[string]) {
+	selected, cancel := context.WithCancel(ctx)
+	ui.OnCleanup(cancel)
 	keys := slices.Sorted(maps.Keys(c.Tags))
 	fields := make(map[string]*ui.Signal[bool], len(keys))
 	lyrics, cover := ui.NewSignal(false), ui.NewSignal(false)
-	ui.Text(cmp.Or(c.Album, "未知专辑")+"  ·  "+duration(c.Duration)).Style(oneLine, s.FontWeight(s.Semibold)).Tooltip(c.Album)
+	art := a.matchArtwork(selected, c, cover, working)
+	rule()
 	ui.ScrollView().Style(grow, s.Gap(8)).Children(func() {
+		ui.Checkbox(lyrics, "获取歌词（含可用的翻译）").Disabled(working)
 		for _, key := range keys {
 			before, after := d.Value(key), strings.Join(c.Tags[key], "; ")
 			if before == after || after == "" {
@@ -151,8 +155,6 @@ func (a *workspace) compare(ctx context.Context, d *editor.Draft, c *provider.Ca
 			fields[key] = ui.NewSignal(before == "")
 			ui.Checkbox(fields[key], fieldName(key)+"  ·  "+after).Disabled(working).Tooltip("当前值：" + shown(before))
 		}
-		ui.Checkbox(lyrics, "获取歌词（含可用的翻译）").Disabled(working)
-		ui.Checkbox(cover, "获取专辑封面").Disabled(func() bool { return working.Get() || c.CoverURL == "" })
 	})
 	ui.PrimaryButton("应用到草稿").Disabled(func() bool {
 		if working.Get() {
@@ -174,44 +176,99 @@ func (a *workspace) compare(ctx context.Context, d *editor.Draft, c *provider.Ca
 				changes[k] = c.Tags[k]
 			}
 		}
+		var picture *[]byte
+		if cover.Peek() {
+			picture = art.Peek()
+		}
+		apply := func() {
+			d.Apply(changes, picture, "")
+			a.changed([]*editor.Draft{d}, true)
+			a.dismiss()
+			a.status.Set("匹配结果已加入草稿，请核对后保存")
+		}
+		if !lyrics.Peek() {
+			apply()
+			return
+		}
 		working.Set(true)
-		msg.Set("正在获取所选内容…")
-		go func(wantLyrics, wantCover bool) {
-			var b *[]byte
-			var err error
-			if wantLyrics {
-				var text string
-				text, err = provider.Lyrics(ctx, *c)
-				if err == nil && text != "" {
-					changes["LYRICS"] = []string{text}
-				}
-			}
-			if wantCover && err == nil {
-				var content []byte
-				content, err = provider.Cover(ctx, *c)
-				if err == nil {
-					_, err = thumbnail(content)
-				}
-				if err == nil {
-					b = &content
-				}
-			}
+		msg.Set("正在获取歌词…")
+		go func() {
+			text, err := provider.Lyrics(selected, *c)
 			a.ctx.Post(func() {
 				if ctx.Err() != nil {
 					return
 				}
 				working.Set(false)
+				if selected.Err() != nil {
+					msg.Set("已切换匹配结果，请重新选择字段。")
+					return
+				}
 				if err != nil {
 					msg.Set(err.Error() + "，可取消勾选后重试")
 					return
 				}
-				d.Apply(changes, b, "")
-				a.changed([]*editor.Draft{d}, true)
-				a.dismiss()
-				a.status.Set("匹配结果已加入草稿，请核对后保存")
+				if text != "" {
+					changes["LYRICS"] = []string{text}
+				}
+				apply()
 			})
-		}(lyrics.Peek(), cover.Peek())
+		}()
 	})
+}
+
+func (a *workspace) matchArtwork(ctx context.Context, c *provider.Candidate, use, working *ui.Signal[bool]) *ui.Signal[*[]byte] {
+	data := ui.NewSignal[*[]byte](nil)
+	preview := ui.NewSignal[*ui.Bitmap](nil)
+	failure := ui.NewSignal("")
+	load := func() {
+		failure.Set("")
+		go func() {
+			content, err := provider.Cover(ctx, *c)
+			var img *ui.Bitmap
+			if err == nil && ctx.Err() == nil {
+				img, err = thumbnail(content)
+			}
+			a.ctx.Post(func() {
+				if ctx.Err() != nil {
+					return
+				}
+				if err != nil {
+					failure.Set(err.Error())
+					return
+				}
+				data.Set(&content)
+				preview.Set(img)
+			})
+		}()
+	}
+	if c.CoverURL != "" {
+		ui.OnCleanup(a.ctx.After(120*time.Millisecond, load))
+	}
+	ui.Row().Style(line, s.Gap(12), s.NoShrink(true)).Children(func() {
+		ui.Box().Style(s.Width(92), s.Height(92), s.Radius(7), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center), s.Gap(6), s.Background(s.Palette.Text.Alpha(0.07))).Children(func() {
+			ui.Dynamic(func() {
+				switch {
+				case preview.Get() != nil:
+					ui.Image(preview.Peek()).Fit(ui.Contain).Style(fill).Label("专辑封面预览")
+				case failure.Get() != "":
+					ui.Text("封面加载失败").Style(small).Tooltip(failure)
+					ui.Button("重试").OnClick(load).Style(s.FontSize(12), s.Padding(4, 8))
+				case c.CoverURL == "":
+					ui.Icon(iconNote).Style(s.Width(28), s.Height(28), muted)
+					ui.Text("暂无封面").Style(small)
+				default:
+					ui.Text("加载封面…").Style(small)
+				}
+			})
+		})
+		ui.Column().Style(grow, s.Gap(5)).Children(func() {
+			ui.Text(c.Title).Style(oneLine, s.FontWeight(s.Semibold)).TooltipTruncated()
+			ui.Text(cmp.Or(c.Artist, "未知艺术家")).Style(oneLine).TooltipTruncated()
+			ui.Text(cmp.Or(c.Album, "未知专辑")+"  ·  "+duration(c.Duration)).Style(small, oneLine).TooltipTruncated()
+			ui.Checkbox(use, "使用此封面").Disabled(func() bool { return working.Get() || data.Get() == nil })
+		})
+	})
+	return data
 }
 
 type suggestion struct {
