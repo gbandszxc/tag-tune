@@ -277,6 +277,13 @@ func TestLiveMatchDraft(t *testing.T) {
 	click(t, tt, "在线匹配")
 	click(t, tt, "搜索")
 	until(t, tt, func() bool { return tt.HasText("匹配结果") })
+	if tt.HasText("加载封面…") {
+		tt.Advance(200 * time.Millisecond)
+		until(t, tt, func() bool { return !tt.HasText("加载封面…") })
+		if !tt.HasText("专辑封面预览") || tt.Checked("使用此封面") {
+			t.Fatal("封面预览异常", tt.Texts())
+		}
+	}
 	if dir := os.Getenv("TAGTUNE_PREVIEWS"); dir != "" {
 		f, err := os.Create(filepath.Join(dir, "candidates.png"))
 		if err != nil {
@@ -290,8 +297,8 @@ func TestLiveMatchDraft(t *testing.T) {
 	click(t, tt, "获取歌词（含可用的翻译）")
 	click(t, tt, "应用到草稿")
 	until(t, tt, func() bool { return a.modal.Peek() == "" })
-	if d.Value("LYRICS") == "" {
-		t.Fatal("未获取歌词")
+	if d.Value("LYRICS") == "" || d.Cover != nil {
+		t.Fatal("未获取歌词或带入了未勾选的封面")
 	}
 	click(t, tt, "保存")
 	click(t, tt, "取消")
