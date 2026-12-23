@@ -75,7 +75,7 @@ TMPDIR="$PWD/tmp/_work" go test -bench BenchmarkScan -benchmem -run '^$' ./inter
 | 目标 | Runner | 产物 |
 | --- | --- | --- |
 | `windows/amd64`、`windows/arm64` | `windows-latest` | `tagtune-setup-<版本>-<架构>.exe`（NSIS，当前用户安装） |
-| `darwin/universal`、`darwin/arm64` | `macos-latest` | 通用和 ARM64 DMG |
+| `darwin/universal`、`darwin/arm64` | `macos-15` | 通用和 ARM64 DMG |
 | `linux/amd64`、`linux/arm64` | `ubuntu-22.04`、`ubuntu-22.04-arm` | `.deb`、`.rpm` |
 
 Linux 包要求 GTK 4.14+；Windows 安装包未签名；未配置 Apple Developer ID 时 macOS 使用 ad hoc 签名。重复运行同一版本会删除旧 `v<版本>` Release 与 Tag 后重建，适合发版当天的补救。
