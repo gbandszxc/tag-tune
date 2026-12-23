@@ -12,7 +12,7 @@
 | 判断需求范围、默认行为、联网条件或写盘时机 | [PRODUCT.md](PRODUCT.md) 中的[产品原则](PRODUCT.md#产品原则)，涉及原件再读[文件保护与限制](docs/file-protection.md) | 用户确认的产品定位、核心工作流或数据保护原则改变时更新 PRODUCT.md |
 | 修改窗口、布局、控件或交互 | [DESIGN.md](DESIGN.md) 的顶部参数及相关章节，如 [Layout](DESIGN.md#layout)、[Components](DESIGN.md#components) | 通用尺寸、控件状态或交互规范改变时，同步更新顶部参数和对应正文，再按实际渲染结果核对 |
 
-例如，排查字幕转换先读[歌词与字幕](docs/usage.md#歌词与字幕)并查看 `internal/lyrics` 的测试。涉及写回音频时再核对文件保护规则，调整转换窗口时再查设计规范。
+例如，排查字幕转换先读[歌词与字幕](docs/usage.md#歌词与字幕)并查看 `internal/lyrics` 的测试。涉及写回音频时再核对文件保护规则，调整转换窗口时再查设计规范。新增或升级第三方依赖时，同步核对 [第三方许可与 LGPL 合规](docs/licensing.md) 与 `THIRD_PARTY_NOTICES.md`。
 
 ## 定位代码
 

@@ -63,6 +63,7 @@ go run .
 - [使用指南](docs/usage.md)：导入与编辑、歌词与字幕、批量工具、扩展名修正、在线匹配与检查更新
 - [文件保护与限制](docs/file-protection.md)：支持的格式、备份与原子替换、恢复方式与已知限制
 - [开发与构建](docs/development.md)：开发脚本、测试、跨平台构建与 Release 流程
+- [第三方许可与 LGPL 合规](docs/licensing.md)：依赖清单、源码获取、TagLib Wasm 重建与 LGPL-2.1 说明
 - [发布记录](docs/releases/)：各版本更新说明
 - [设计规范](DESIGN.md) · [产品原则](PRODUCT.md)：界面与产品约定
 
@@ -76,4 +77,4 @@ TagTune 使用 [MyGo](https://github.com/egoist/mygo) 构建原生界面，音�
 
 ## 许可证
 
-TagTune 自身源代码采用 [MIT License](LICENSE) 发布。第三方依赖保持各自许可证，其中 MyGo 为 MIT，go-taglib / TagLib 为 LGPL-2.1（TagLib 上游同时提供 MPL-1.1 双许可），完整依赖见 [go.mod](go.mod)。
+TagTune 自身源代码采用 [MIT License](LICENSE) 发布。第三方组件及许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；go-taglib / TagLib 的 LGPL-2.1 许可证全文见 [licenses/LGPL-2.1.txt](licenses/LGPL-2.1.txt)，对应源码获取与重建方式见 [docs/licensing.md](docs/licensing.md)。

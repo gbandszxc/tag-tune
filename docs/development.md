@@ -79,3 +79,5 @@ TMPDIR="$PWD/tmp/_work" go test -bench BenchmarkScan -benchmem -run '^$' ./inter
 | `linux/amd64`、`linux/arm64` | `ubuntu-22.04`、`ubuntu-22.04-arm` | `.deb`、`.rpm` |
 
 Linux 包要求 GTK 4.14+；Windows 安装包未签名；未配置 Apple Developer ID 时 macOS 使用 ad hoc 签名。重复运行同一版本会删除旧 `v<版本>` Release 与 Tag 后重建，适合发版当天的补救。
+
+应用构建通过 `mygo.json` 的 `resources` 配置把 `THIRD_PARTY_NOTICES.md` 与 `licenses/` 复制到每个平台的应用资源中；发布任务还会把第三方声明与许可证文本作为 Release 附件上传。第三方依赖核对、源码获取和 LGPL-2.1 重建步骤见 [第三方许可与 LGPL 合规](licensing.md)。
