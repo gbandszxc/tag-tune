@@ -46,6 +46,21 @@ func TestRender(t *testing.T) {
 		}}})
 	}
 	snap("table")
+	a.files.Peek()[0].Original.Tags["LYRICS"] = []string{"[00:12.05]海岸线上有一盏灯\n[00:12.05]A light along the shore\n[00:16.20]潮水漫过石阶\n[00:16.20]The stairs are under water\n[00:19.36]\n[00:25.75]我们等风停\n[00:25.75]We wait for the wind to fade\n[00:30.00]"}
+	click(t, tt, "歌词")
+	snap("lyrics")
+	click(t, tt, "转换与导出…")
+	click(t, tt, "SRT")
+	until(t, tt, func() bool { return tt.HasExactText("转换预览") })
+	snap("converter")
+	tt.SetDark(true)
+	tt.Resize(920, 620)
+	snap("converter-small")
+	a.dismiss()
+	snap("lyrics-small")
+	tt.SetDark(false)
+	tt.Resize(1160, 760)
+	click(t, tt, "标签")
 	if err := tt.Click("在线匹配"); err != nil {
 		t.Error(err)
 	}

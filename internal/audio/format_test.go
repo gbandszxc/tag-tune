@@ -104,7 +104,10 @@ func roundTrip(t *testing.T, path string) {
 	original := readTrack(t, path)
 	raw := readFile(t, path)
 	hash := streamHash(t, path)
-	patch := map[string][]string{"ARTIST": {"a", "b"}, "TITLE": {"新标题"}, "LYRICS": {"[00:00.00]你好\n[00:01.00]world"}, "DATE": {"2026-12-22"}, "TRACKNUMBER": {"3"}, "ALBUMARTIST": {"山田"}}
+	patch := map[string][]string{
+		"ARTIST": {"a", "b"}, "TITLE": {"新标题"}, "DATE": {"2026-12-22"}, "TRACKNUMBER": {"3"}, "ALBUMARTIST": {"山田"},
+		"LYRICS": {"[00:00.00]你好；世界\n[00:00.00]Hello; world\n[00:00.125]\n[00:01.00]晚安\n[00:01.85]\n"},
+	}
 	if original.Format != "asf" {
 		patch["CUSTOM"] = []string{"custom"}
 	} else {
