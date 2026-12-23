@@ -37,9 +37,10 @@ func (a *workspace) converterPanel(panel ui.Element) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
 	c := &lyricConverter{
-		app: a, rows: a.selection.PeekKeys(), source: ui.NewSignal[*lyricSource](nil),
-		working: ui.NewSignal(false), message: ui.NewSignal(""), over: ui.NewSignal(false),
+		app: a, rows: a.selection.PeekKeys(),
+		working: ui.NewSignal(false), over: ui.NewSignal(false),
 	}
+	var message string
 	format := ui.NewSignal(0)
 	if len(c.rows) == 1 {
 		d := c.rows[0]
@@ -49,7 +50,7 @@ func (a *workspace) converterPanel(panel ui.Element) {
 			}
 			doc, err := lyrics.Embedded(text, d.Original.Duration)
 			if err != nil {
-				c.message.Set(err.Error())
+				message = err.Error()
 				return nil
 			}
 			return &lyricSource{name: d.Name(), doc: doc}
@@ -58,8 +59,9 @@ func (a *workspace) converterPanel(panel ui.Element) {
 		if _, edited := d.Changes["LYRICS"]; edited {
 			c.draft = fromTrack(d.Value("LYRICS"))
 		}
-		c.source.Set(cmp.Or(c.draft, c.original))
 	}
+	c.source = ui.NewSignal(cmp.Or(c.draft, c.original))
+	c.message = ui.NewSignal(message)
 	panel.Label("歌词与字幕转换").Style(s.Width(660), s.MaxWidth(660), s.Height(492)).
 		OnFileDragOver(c.over.Set).OnFileDrop(func(paths []string) {
 		if len(paths) == 1 {
@@ -163,14 +165,15 @@ func (c *lyricConverter) output(parent context.Context, file *lyricSource, ext s
 				ui.TextArea(preview).ReadOnly(true).Label("转换预览").Style(grow, s.Width(s.Fill))
 				return
 			}
+			problem := failure.Get()
 			ui.Column().Style(grow, s.Align(s.Center), s.Justify(s.Center), s.Gap(10), panelTone, s.Radius(6)).Children(func() {
 				switch {
 				case file == nil:
 					ui.Icon(iconFile).Style(s.Width(32), s.Height(32), muted)
 					ui.Text("拖入歌词或字幕文件").Style(s.FontWeight(s.Medium))
 					ui.Text("或在曲目表中单选一首有歌词的曲目后打开此工具").Style(small)
-				case failure.Get() != "":
-					ui.Text(failure.Get()).Style(s.TextColor(s.Palette.Danger))
+				case problem != "":
+					ui.Text(problem).Style(s.TextColor(s.Palette.Danger))
 				default:
 					ui.Text("正在转换…").Style(muted)
 				}

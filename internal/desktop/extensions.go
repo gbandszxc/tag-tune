@@ -72,6 +72,7 @@ func (a *workspace) extensionBar(visible *ui.Memo[[]*editor.Draft]) {
 		if total == 0 {
 			return
 		}
+		showDetails := total == 1 && a.filter.Get() != filterExtensions
 		ui.Row().Style(line, s.Padding(7, 14), panelTone, s.NoShrink(true)).Children(func() {
 			extensionIcon(remaining > 0)
 			label := fmt.Sprintf("当前列表有 %d 首扩展名异常", remaining)
@@ -81,7 +82,7 @@ func (a *workspace) extensionBar(visible *ui.Memo[[]*editor.Draft]) {
 				label = fmt.Sprintf("扩展名异常  ·  %d 首待修正，%d 首待保存", remaining, total-remaining)
 			}
 			ui.Text(label).Style(oneLine, s.FontWeight(s.Medium))
-			if total == 1 && a.filter.Get() != filterExtensions {
+			if showDetails {
 				ui.Text(containerLabel(track)+"    "+extensionChange(track)).Style(small, oneLine).TooltipTruncated()
 			}
 			ui.Spacer()
