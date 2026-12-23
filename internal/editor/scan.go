@@ -102,7 +102,7 @@ func discover(ctx context.Context, paths []string, files chan<- scanFile, report
 			report(err)
 			continue
 		}
-		if strings.HasPrefix(filepath.Base(root), ".") || strings.Contains(root, "/.tagtune-backups/") {
+		if strings.HasPrefix(filepath.Base(root), ".") || strings.Contains(filepath.ToSlash(root), "/.tagtune-backups/") {
 			continue
 		}
 		info, err := os.Lstat(root)
