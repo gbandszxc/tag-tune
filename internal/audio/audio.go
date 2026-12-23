@@ -24,28 +24,19 @@ type Track struct {
 	Size       int64
 	ModTime    time.Time
 	Format     string
+	Codec      string
 	HasCover   bool
 
 	images []taglib.ImageDesc
 	info   os.FileInfo
-	mp4    *flacMP4
+	mp4    *mp4Info
+	ext    string
 }
 
 var ErrChanged = errors.New("文件已被其他程序修改，请重新导入后再操作")
 
-func Supported(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".mp3", ".flac", ".m4a", ".ape", ".wav", ".ogg", ".opus", ".aiff", ".aif", ".wv", ".dsf", ".wma":
-		return true
-	}
-	return false
-}
-
 func Read(path string) (track Track, err error) {
 	defer catchTaglib(&err)
-	if !Supported(path) {
-		return Track{}, errors.New("不支持该音频格式")
-	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return Track{}, err
@@ -53,57 +44,61 @@ func Read(path string) (track Track, err error) {
 	if !info.Mode().IsRegular() {
 		return Track{}, errors.New("仅支持普通文件")
 	}
-	var mp4 *flacMP4
-	if strings.EqualFold(filepath.Ext(path), ".flac") {
-		mp4, err = probeFLACMP4(path, info.Size())
-		if err != nil {
-			return Track{}, err
-		}
-	}
-	metadata := path
-	if mp4 != nil {
-		metadata, err = mp4.metadata(path)
-		if err != nil {
-			return Track{}, err
-		}
-		defer os.Remove(metadata)
-	}
-	props, err := taglib.ReadProperties(metadata)
+	f, err := os.Open(path)
 	if err != nil {
 		return Track{}, err
 	}
-	if props.Format == "mp4" && (props.SampleRate == 0 || props.Channels == 0) && mp4 == nil {
-		mp4, err = probeFLACMP4(path, info.Size())
-		if err != nil {
-			return Track{}, err
-		}
-	}
-	if mp4 != nil {
-		mp4.apply(&props, info.Size())
-	}
-	if props.SampleRate == 0 || props.Channels == 0 || props.Format == "" {
-		return Track{}, errors.New("无法识别音频内容")
-	}
-	tags, err := taglib.ReadTags(metadata)
+	defer f.Close()
+	kind, err := readSignature(f, info.Size())
 	if err != nil {
 		return Track{}, err
 	}
 	track = Track{
-		Path:       path,
-		Tags:       tags,
-		Duration:   props.Length,
-		Bitrate:    int(props.BitRate),
-		SampleRate: int(props.SampleRate),
-		BitDepth:   int(props.BitDepth),
-		Channels:   int(props.Channels),
-		Size:       info.Size(),
-		ModTime:    info.ModTime(),
-		Format:     props.Format,
-		HasCover:   coverIndex(props.Images) < len(props.Images),
-		images:     props.Images,
-		info:       info,
-		mp4:        mp4,
+		Path: path, Size: info.Size(), ModTime: info.ModTime(),
+		Format: kind.format, ext: kind.ext, info: info,
 	}
+	if kind.format == "mp4" {
+		track.mp4, err = probeMP4(f, info.Size())
+		if err != nil {
+			return Track{}, err
+		}
+	}
+	metadata, cleanup, err := track.metadataPath()
+	if err != nil {
+		return Track{}, err
+	}
+	defer cleanup()
+	props, err := taglib.ReadProperties(metadata)
+	if err != nil {
+		return Track{}, err
+	}
+	if track.mp4 != nil {
+		track.mp4.apply(&props, track.Size)
+	}
+	if props.SampleRate == 0 || props.Channels == 0 {
+		return Track{}, errors.New("无法读取采样率或声道信息")
+	}
+	if props.Format != kind.format || kind.codec != "" && props.InnerCodec != "" && props.InnerCodec != kind.codec {
+		return Track{}, errors.New("文件头与音轨的格式信息不一致")
+	}
+	track.Tags, err = taglib.ReadTags(metadata)
+	if err != nil {
+		return Track{}, err
+	}
+	track.Codec = props.InnerCodec
+	if track.Codec == "" {
+		track.Codec = kind.codec
+	}
+	track.Duration = props.Length
+	if track.Duration == 0 && track.Format == "ogg" && track.Codec == "flac" {
+		track.Duration = mediaDuration(oggSamples(f, track.Size), uint64(props.SampleRate))
+	}
+	track.Bitrate = int(props.BitRate)
+	track.SampleRate = int(props.SampleRate)
+	track.BitDepth = int(props.BitDepth)
+	track.Channels = int(props.Channels)
+	track.images = props.Images
+	track.HasCover = coverIndex(props.Images) < len(props.Images)
 	if err := track.check(); err != nil {
 		return Track{}, err
 	}
@@ -141,15 +136,42 @@ func (t Track) Cover() (data []byte, err error) {
 }
 
 func (t Track) image(index int) ([]byte, error) {
-	if t.mp4 == nil {
-		return taglib.ReadImageOptions(t.Path, index)
-	}
-	path, err := t.mp4.metadata(t.Path)
+	path, cleanup, err := t.metadataPath()
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(path)
+	defer cleanup()
 	return taglib.ReadImageOptions(path, index)
+}
+
+func (t Track) metadataPath() (string, func(), error) {
+	if t.mp4 != nil && t.mp4.fragmented {
+		path, err := t.mp4.metadata(t.Path)
+		if err != nil {
+			return "", nil, err
+		}
+		return path, func() { os.Remove(path) }, nil
+	}
+	if strings.EqualFold(filepath.Ext(t.Path), t.ext) {
+		return t.Path, func() {}, nil
+	}
+	abs, err := filepath.Abs(t.Path)
+	if err != nil {
+		return "", nil, err
+	}
+	dir, err := os.MkdirTemp("", "tagtune-")
+	if err != nil {
+		return "", nil, err
+	}
+	alias := filepath.Join(dir, "track"+t.ext)
+	if err := os.Symlink(abs, alias); err != nil {
+		os.Remove(dir)
+		return "", nil, err
+	}
+	return alias, func() {
+		os.Remove(alias)
+		os.Remove(dir)
+	}, nil
 }
 
 func coverIndex(images []taglib.ImageDesc) int {

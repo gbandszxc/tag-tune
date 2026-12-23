@@ -69,87 +69,116 @@ func (b mp4Box) read(r io.ReaderAt, offset int64, dst []byte) error {
 	return err
 }
 
-type flacMP4 struct {
+type mp4Info struct {
 	fileType, movie       mp4Box
 	fragmented            bool
 	rate, channels, depth uint
 	duration              time.Duration
 }
 
-func probeFLACMP4(path string, size int64) (*flacMP4, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	var magic [8]byte
-	if _, err := f.ReadAt(magic[:], 0); err != nil {
-		return nil, err
-	}
-	if string(magic[4:]) != "ftyp" {
-		return nil, nil
-	}
+func probeMP4(f io.ReaderAt, size int64) (*mp4Info, error) {
 	ftyp, err := readBox(f, 0, size)
-	if err != nil || ftyp.end > 1<<20 {
+	if err != nil || ftyp.kind != "ftyp" || ftyp.end > 1<<20 {
 		return nil, errMP4
 	}
 	root := mp4Box{body: ftyp.end, end: size}
 	movie, err := root.child(f, "moov")
-	if err != nil || movie.end-movie.start > 128<<20 {
+	if err != nil {
+		return nil, ErrUnsupported
+	}
+	if movie.end-movie.start > 128<<20 {
 		return nil, errMP4
+	}
+	entry, err := audioEntry(f, movie)
+	if err != nil {
+		return nil, err
 	}
 	media, err := root.child(f, "mdat")
 	if err != nil || media.body == media.end {
 		return nil, errMP4
 	}
-
-	b := movie
-	for _, kind := range []string{"trak", "mdia", "minf", "stbl", "stsd", "fLaC", "dfLa"} {
-		switch b.kind {
-		case "mdia":
-			handler, err := b.child(f, "hdlr")
-			var mediaType [4]byte
-			if err != nil || handler.read(f, 8, mediaType[:]) != nil || string(mediaType[:]) != "soun" {
-				return nil, errMP4
-			}
-		case "stsd":
-			b.body += 8
-		case "fLaC":
-			b.body += 28
-		}
-		b, err = b.child(f, kind)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	var header [42]byte
-	if err := b.read(f, 0, header[:]); err != nil {
-		return nil, err
-	}
-	if header[0] != 0 || binary.BigEndian.Uint32(header[4:8])&0x7fffffff != 34 {
-		return nil, errMP4
-	}
-	stream := binary.BigEndian.Uint64(header[18:26])
-	m := &flacMP4{
-		fileType: ftyp,
-		movie:    movie,
-		rate:     uint(stream >> 44),
-		channels: uint(stream>>41&7) + 1,
-		depth:    uint(stream>>36&31) + 1,
-	}
-	if m.rate == 0 || m.rate > 655350 || m.depth < 4 {
-		return nil, errMP4
-	}
+	m := &mp4Info{fileType: ftyp, movie: movie}
 	_, err = movie.child(f, "mvex")
 	m.fragmented = err == nil
-	samples := stream & ((1 << 36) - 1)
-	if samples != 0 {
-		m.duration = mediaDuration(samples, uint64(m.rate))
-	} else if m.fragmented {
+	switch entry.kind {
+	case "fLaC":
+		if err := m.readFLAC(f, entry); err != nil {
+			return nil, err
+		}
+	case "alac", "mp4a":
+	default:
+		return nil, ErrUnsupported
+	}
+	if m.duration == 0 && m.fragmented {
 		m.duration = indexDuration(f, root)
 	}
 	return m, nil
+}
+
+func audioEntry(r io.ReaderAt, movie mp4Box) (mp4Box, error) {
+	var audio mp4Box
+	for pos := movie.body; pos < movie.end; {
+		track, err := readBox(r, pos, movie.end)
+		if err != nil {
+			return mp4Box{}, err
+		}
+		pos = track.end
+		if track.kind != "trak" {
+			continue
+		}
+		mdia, err := track.child(r, "mdia")
+		if err != nil {
+			return mp4Box{}, err
+		}
+		handler, err := mdia.child(r, "hdlr")
+		var kind [4]byte
+		if err != nil || handler.read(r, 8, kind[:]) != nil {
+			return mp4Box{}, errMP4
+		}
+		switch string(kind[:]) {
+		case "vide":
+			return mp4Box{}, ErrUnsupported
+		case "soun":
+			if audio.kind == "" {
+				audio = mdia
+			}
+		}
+	}
+	if audio.kind == "" {
+		return mp4Box{}, ErrUnsupported
+	}
+	for _, kind := range []string{"minf", "stbl", "stsd"} {
+		box, err := audio.child(r, kind)
+		if err != nil {
+			return mp4Box{}, err
+		}
+		audio = box
+	}
+	return readBox(r, audio.body+8, audio.end)
+}
+
+func (m *mp4Info) readFLAC(f io.ReaderAt, entry mp4Box) error {
+	entry.body += 28
+	b, err := entry.child(f, "dfLa")
+	if err != nil {
+		return err
+	}
+	var header [42]byte
+	if err := b.read(f, 0, header[:]); err != nil {
+		return err
+	}
+	if header[0] != 0 || binary.BigEndian.Uint32(header[4:8])&0x7fffffff != 34 {
+		return errMP4
+	}
+	stream := binary.BigEndian.Uint64(header[18:26])
+	m.rate = uint(stream >> 44)
+	m.channels = uint(stream>>41&7) + 1
+	m.depth = uint(stream>>36&31) + 1
+	if m.rate == 0 || m.rate > 655350 || m.depth < 4 {
+		return errMP4
+	}
+	m.duration = mediaDuration(stream&((1<<36)-1), uint64(m.rate))
+	return nil
 }
 
 func mediaDuration(samples, rate uint64) time.Duration {
@@ -200,21 +229,22 @@ func indexDuration(r io.ReaderAt, root mp4Box) time.Duration {
 	return mediaDuration(total, uint64(rate))
 }
 
-func (m *flacMP4) apply(props *taglib.Properties, size int64) {
-	props.Format = "mp4"
-	props.InnerCodec = "flac"
-	props.SampleRate = m.rate
-	props.Channels = m.channels
-	props.BitDepth = m.depth
+func (m *mp4Info) apply(props *taglib.Properties, size int64) {
+	if m.rate != 0 {
+		props.InnerCodec = "flac"
+		props.SampleRate = m.rate
+		props.Channels = m.channels
+		props.BitDepth = m.depth
+	}
 	if m.duration != 0 {
 		props.Length = m.duration
 	}
-	if props.Length > 0 {
+	if props.Length > 0 && (m.rate != 0 || props.BitRate == 0) {
 		props.BitRate = uint(float64(size)*8/props.Length.Seconds()/1000 + 0.5)
 	}
 }
 
-func (m *flacMP4) metadata(path string) (string, error) {
+func (m *mp4Info) metadata(path string) (string, error) {
 	in, err := os.Open(path)
 	if err != nil {
 		return "", err

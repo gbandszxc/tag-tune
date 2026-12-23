@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tagtune/internal/audio"
@@ -92,6 +93,38 @@ func TestScanCancel(t *testing.T) {
 		if err := Scan(ctx, []string{dir}, report); !errors.Is(err, context.Canceled) || calls != 1 {
 			t.Fatalf("取消后仍有回调，调用 %d 次，返回 %v", calls, err)
 		}
+	}
+}
+
+func TestScanMixedFilesByContent(t *testing.T) {
+	dir := t.TempDir()
+	wav := testaudio.WAV(800)
+	for name, data := range map[string][]byte{
+		"无后缀": wav, "音频.bin": wav, "错误.mp3": wav, "封面.jpg": wav,
+		"说明.txt": []byte("普通文件不会被当作音乐导入"),
+		"图片.png": []byte("\x89PNG\r\n\x1a\n"),
+		"空文件":    nil, "伪装.flac": []byte("ID3 这份文件不含音频帧"),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var tracks, failures int
+	err := Scan(t.Context(), []string{dir}, func(track audio.Track, err error) {
+		if err != nil {
+			if !errors.Is(err, audio.ErrUnsupported) || !strings.Contains(err.Error(), "伪装.flac") {
+				t.Errorf("意外的导入错误 %v", err)
+			}
+			failures++
+			return
+		}
+		if track.Format != "wav" || track.Codec != "pcm" {
+			t.Errorf("导入了错误格式 %v", track)
+		}
+		tracks++
+	})
+	if err != nil || tracks != 4 || failures != 1 {
+		t.Fatal(err, tracks, failures)
 	}
 }
 

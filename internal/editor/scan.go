@@ -24,9 +24,14 @@ type scanResult struct {
 	err   error
 }
 
+type scanFile struct {
+	path     string
+	explicit bool
+}
+
 func Scan(ctx context.Context, paths []string, emit func(audio.Track, error)) error {
 	const workers = 4
-	files := make(chan string, 2*workers)
+	files := make(chan scanFile, 2*workers)
 	results := make(chan scanResult, workers)
 
 	var group sync.WaitGroup
@@ -38,13 +43,16 @@ func Scan(ctx context.Context, paths []string, emit func(audio.Track, error)) er
 	})
 	for range workers {
 		group.Go(func() {
-			for path := range files {
+			for file := range files {
 				if ctx.Err() != nil {
 					return
 				}
-				track, err := audio.Read(path)
+				track, err := audio.Read(file.path)
+				if !file.explicit && errors.Is(err, audio.ErrUnsupported) && !audio.AudioExtension(file.path) {
+					continue
+				}
 				if err != nil {
-					err = fmt.Errorf("%s：%w", filepath.Base(path), err)
+					err = fmt.Errorf("%s：%w", filepath.Base(file.path), err)
 				}
 				results <- scanResult{track, err}
 			}
@@ -62,15 +70,15 @@ func Scan(ctx context.Context, paths []string, emit func(audio.Track, error)) er
 	return ctx.Err()
 }
 
-func discover(ctx context.Context, paths []string, files chan<- string, report func(error)) {
+func discover(ctx context.Context, paths []string, files chan<- scanFile, report func(error)) {
 	seen := make(map[fileID]struct{})
 	var dirs []string
-	visit := func(path string, info os.FileInfo, err error) {
+	visit := func(path string, info os.FileInfo, err error, explicit bool) {
 		if err != nil {
 			report(err)
 			return
 		}
-		if !info.IsDir() && (!info.Mode().IsRegular() || !audio.Supported(path)) {
+		if !info.IsDir() && !info.Mode().IsRegular() {
 			return
 		}
 		stat := info.Sys().(*syscall.Stat_t)
@@ -84,7 +92,7 @@ func discover(ctx context.Context, paths []string, files chan<- string, report f
 			return
 		}
 		select {
-		case files <- path:
+		case files <- scanFile{path, explicit}:
 		case <-ctx.Done():
 		}
 	}
@@ -105,7 +113,7 @@ func discover(ctx context.Context, paths []string, files chan<- string, report f
 			continue
 		}
 		info, err := os.Lstat(root)
-		visit(root, info, err)
+		visit(root, info, err, true)
 		for len(dirs) > 0 && ctx.Err() == nil {
 			dir := dirs[len(dirs)-1]
 			dirs = dirs[:len(dirs)-1]
@@ -116,7 +124,7 @@ func discover(ctx context.Context, paths []string, files chan<- string, report f
 	}
 }
 
-func readDir(ctx context.Context, path string, visit func(string, os.FileInfo, error)) error {
+func readDir(ctx context.Context, path string, visit func(string, os.FileInfo, error, bool)) error {
 	dir, err := os.Open(path)
 	if err != nil {
 		return err
@@ -131,11 +139,8 @@ func readDir(ctx context.Context, path string, visit func(string, os.FileInfo, e
 			if strings.HasPrefix(entry.Name(), ".") || entry.Type()&os.ModeSymlink != 0 {
 				continue
 			}
-			if !entry.IsDir() && !audio.Supported(entry.Name()) {
-				continue
-			}
 			info, infoErr := entry.Info()
-			visit(filepath.Join(path, entry.Name()), info, infoErr)
+			visit(filepath.Join(path, entry.Name()), info, infoErr, false)
 		}
 		if errors.Is(err, io.EOF) {
 			return nil

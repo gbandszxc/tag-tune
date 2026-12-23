@@ -18,7 +18,7 @@ func verifyAudio(before Track, candidates ...Track) error {
 		return err
 	}
 	for _, after := range candidates {
-		if before.Format != after.Format || before.Duration != after.Duration ||
+		if before.Format != after.Format || before.Codec != after.Codec || before.Duration != after.Duration ||
 			before.Channels != after.Channels || before.SampleRate != after.SampleRate || before.BitDepth != after.BitDepth {
 			return errAudioMismatch
 		}
@@ -76,22 +76,13 @@ func audioBounds(f *os.File, end int64, format string) (int64, int64, error) {
 			end = int64(metadata)
 		}
 		return 28, end, nil
-	case "flac", "ape", "wavpack", "mpeg":
+	case "flac", "ape", "wavpack", "mpeg", "aac":
 	default:
 		return 0, 0, errAudioMismatch
 	}
-	var start int64
-	if string(header[:3]) == "ID3" {
-		for _, b := range header[6:10] {
-			if b > 127 {
-				return 0, 0, errAudioMismatch
-			}
-			start = (start << 7) | int64(b)
-		}
-		start += 10
-		if header[3] == 4 && header[5]&0x10 != 0 {
-			start += 10
-		}
+	start, err := id3Size(header[:])
+	if err != nil {
+		return 0, 0, errAudioMismatch
 	}
 	if format == "flac" {
 		if _, err := f.ReadAt(header[:4], start); err != nil {
