@@ -62,10 +62,10 @@ func Check(ctx context.Context, current string) (Release, error) {
 		}
 		return nil
 	}}
-	return check(ctx, client, current, runtime.GOARCH)
+	return check(ctx, client, current, runtime.GOOS, runtime.GOARCH)
 }
 
-func check(ctx context.Context, client *http.Client, current, arch string) (Release, error) {
+func check(ctx context.Context, client *http.Client, current, goos, arch string) (Release, error) {
 	local, ok := parse(current)
 	if !ok {
 		return Release{}, errors.New("无法识别当前版本号")
@@ -80,7 +80,7 @@ func check(ctx context.Context, client *http.Client, current, arch string) (Rele
 			if slices.Compare(r.version[:], local.version[:]) <= 0 {
 				return Release{}, nil
 			}
-			match, err := r.supports(ctx, client, arch)
+			match, err := r.supports(ctx, client, goos, arch)
 			if err != nil {
 				return Release{}, err
 			}
@@ -101,7 +101,7 @@ func check(ctx context.Context, client *http.Client, current, arch string) (Rele
 		if r.tag == latest || slices.Compare(r.version[:], local.version[:]) <= 0 {
 			continue
 		}
-		match, err := r.supports(ctx, client, arch)
+		match, err := r.supports(ctx, client, goos, arch)
 		if err != nil {
 			return Release{}, err
 		}
@@ -110,6 +110,27 @@ func check(ctx context.Context, client *http.Client, current, arch string) (Rele
 		}
 	}
 	return Release{}, nil
+}
+
+func assetNames(version, goos, arch string) []string {
+	switch goos {
+	case "darwin":
+		switch arch {
+		case "arm64":
+			return []string{"tagtune-" + version + "-arm64.dmg", "tagtune-" + version + ".dmg"}
+		case "amd64":
+			return []string{"tagtune-" + version + ".dmg"}
+		}
+	case "windows":
+		if arch == "amd64" || arch == "arm64" {
+			return []string{"tagtune-setup-" + version + "-" + arch + ".exe"}
+		}
+	case "linux":
+		if arch == "amd64" || arch == "arm64" {
+			return []string{"tagtune_" + version + "_" + arch + ".deb"}
+		}
+	}
+	return nil
 }
 
 func fetch(ctx context.Context, client *http.Client, path string) (*html.Node, string, error) {
@@ -191,20 +212,25 @@ func stableReleases(page *html.Node) ([]Release, error) {
 	return found, nil
 }
 
-func (r Release) supports(ctx context.Context, client *http.Client, arch string) (bool, error) {
+func (r Release) supports(ctx context.Context, client *http.Client, goos, arch string) (bool, error) {
+	names := assetNames(r.Version(), goos, arch)
+	if len(names) == 0 {
+		return false, nil
+	}
 	assets, _, err := fetch(ctx, client, releases+"/expanded_assets/"+r.tag)
 	if err != nil {
 		return false, err
 	}
-	want := releases + "/download/" + r.tag + "/tagtune-" + r.Version() + "-" + arch + ".dmg"
 	recognized := false
 	for n := range assets.Descendants() {
 		if n.Type != html.ElementNode || n.Data != "a" {
 			continue
 		}
 		path := strings.TrimPrefix(attr(n, "href"), "https://github.com")
-		if path == want {
-			return true, nil
+		for _, name := range names {
+			if path == releases+"/download/"+r.tag+"/"+name {
+				return true, nil
+			}
 		}
 		if strings.HasPrefix(path, releases+"/download/"+r.tag+"/") || strings.HasPrefix(path, repository+"/archive/") {
 			recognized = true

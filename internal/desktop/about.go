@@ -12,6 +12,19 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func platformName() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "macOS"
+	case "windows":
+		return "Windows"
+	case "linux":
+		return "Linux"
+	default:
+		return runtime.GOOS
+	}
+}
+
 func (a *workspace) aboutPanel(panel ui.Element, checkNow bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ui.OnCleanup(cancel)
@@ -42,7 +55,7 @@ func (a *workspace) aboutPanel(panel ui.Element, checkNow bool) {
 				case err != nil:
 					message.Set(err.Error())
 				case next.Version() == "":
-					message.Set("未发现适用于此 Mac 的更高版本。")
+					message.Set("未发现适用于当前设备的更高版本。")
 				default:
 					release.Set(next)
 					message.Set("发现新版本 " + next.Version())
@@ -55,7 +68,7 @@ func (a *workspace) aboutPanel(panel ui.Element, checkNow bool) {
 		ui.Image(mark).Style(s.Width(64), s.Height(64))
 		ui.Column().Style(s.Gap(5)).Children(func() {
 			ui.Text("TagTune").Style(heading)
-			ui.Text(fmt.Sprintf("版本 %s  ·  macOS %s", version, runtime.GOARCH)).Style(muted)
+			ui.Text(fmt.Sprintf("版本 %s  ·  %s %s", version, platformName(), runtime.GOARCH)).Style(muted)
 		})
 	})
 	rule()

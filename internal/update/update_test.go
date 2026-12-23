@@ -33,24 +33,36 @@ func TestCompatibleRelease(t *testing.T) {
 		"/latest":      "->/tag/v1.12.0",
 		"/tag/v1.12.0": "<h1>最新版本</h1>",
 		"/expanded_assets/v1.12.0": `
-		<a href="/gbandszxc/tag-tune/releases/download/v1.12.0/tagtune-1.12.0-amd64.dmg"></a>
+		<a href="/gbandszxc/tag-tune/releases/download/v1.12.0/tagtune-1.12.0-arm64.dmg"></a>
 		<a href="/gbandszxc/tag-tune/releases/download/v1.12.0/tagtune-1.12.0-arm64.dmg.sha256"></a>
+		<a href="/gbandszxc/tag-tune/releases/download/v1.12.0/tagtune-1.12.0.dmg"></a>
+		<a href="/gbandszxc/tag-tune/releases/download/v1.12.0/tagtune-setup-1.12.0-amd64.exe"></a>
+		<a href="/gbandszxc/tag-tune/releases/download/v1.12.0/tagtune_1.12.0_amd64.deb"></a>
 		<a href="/gbandszxc/tag-tune/releases/download/v1.12.0/tagtune-1.10.0-arm64.dmg"></a>`,
 		"": `<section id="release-v1.12.0"></section>
 		<section id="release-v1.11.0"><span>Pre-release</span></section>
 		<section id="release-v2.0.0-beta.1"></section>
 		<section id="release-1.9.1"></section>
 		<section id="release-v1.10.0"></section>`,
-		"/expanded_assets/v1.10.0": `<a href="/gbandszxc/tag-tune/releases/download/v1.10.0/tagtune-1.10.0-arm64.dmg"></a>`,
+		"/expanded_assets/v1.10.0": `
+		<a href="/gbandszxc/tag-tune/releases/download/v1.10.0/tagtune-1.10.0-arm64.dmg"></a>
+		<a href="/gbandszxc/tag-tune/releases/download/v1.10.0/tagtune-setup-1.10.0-arm64.exe"></a>
+		<a href="/gbandszxc/tag-tune/releases/download/v1.10.0/tagtune_1.10.0_arm64.deb"></a>`,
 	}}
-	for _, tc := range []struct{ current, arch, want string }{
-		{"1.9.0", "arm64", "1.10.0"},
-		{"1.9.0", "amd64", "1.12.0"},
-		{"1.10.0", "arm64", ""},
-		{"v1.12.0", "amd64", ""},
-		{"2.0.0", "arm64", ""},
+	for _, tc := range []struct{ current, goos, arch, want string }{
+		{"1.9.0", "darwin", "arm64", "1.12.0"},
+		{"1.9.0", "darwin", "amd64", "1.12.0"},
+		{"1.9.0", "windows", "amd64", "1.12.0"},
+		{"1.9.0", "linux", "amd64", "1.12.0"},
+		{"1.9.0", "windows", "arm64", "1.10.0"},
+		{"1.9.0", "linux", "arm64", "1.10.0"},
+		{"1.10.0", "windows", "arm64", ""},
+		{"1.12.0", "darwin", "arm64", ""},
+		{"v1.12.0", "darwin", "arm64", ""},
+		{"2.0.0", "darwin", "arm64", ""},
+		{"1.9.0", "freebsd", "arm64", ""},
 	} {
-		got, err := check(t.Context(), client, tc.current, tc.arch)
+		got, err := check(t.Context(), client, tc.current, tc.goos, tc.arch)
 		if err != nil || got.Version() != tc.want {
 			t.Errorf("%+v: %q, %v", tc, got.Version(), err)
 		}
