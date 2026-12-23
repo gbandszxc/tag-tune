@@ -80,6 +80,9 @@ func TestDetectByContent(t *testing.T) {
 			if want.Format != tc.format || want.Duration <= 0 {
 				t.Fatalf("格式为 %q，期望 %q，时长 %s", want.Format, tc.format, want.Duration)
 			}
+			if want.ExtensionMismatch() || want.SuggestedExtension() != tc.ext {
+				t.Fatalf("扩展名 %q 与建议 %q 不一致", tc.ext, want.SuggestedExtension())
+			}
 			raw := readFile(t, source)
 			for _, name := range []string{"无后缀", "未知后缀.bin", "错误后缀" + tc.wrong} {
 				t.Run(name, func(t *testing.T) {
@@ -99,6 +102,19 @@ func TestDetectByContent(t *testing.T) {
 					}
 					if filepath.Ext(path) == tc.wrong {
 						checkMisnamedEdit(t, got, source)
+						return
+					}
+					if !got.ExtensionMismatch() {
+						t.Fatal("未标记缺失或未知的扩展名")
+					}
+					renamed, err := Rename(got, "修正"+got.SuggestedExtension())
+					if err != nil {
+						t.Fatal(err)
+					}
+					fixed := readTrack(t, renamed.Path)
+					if fixed.ExtensionMismatch() || fixed.Format != want.Format || fixed.Codec != want.Codec ||
+						!os.SameFile(got.info, fixed.info) || !bytes.Equal(readFile(t, fixed.Path), raw) {
+						t.Fatal("仅改扩展名后文件或编码发生变化")
 					}
 				})
 			}
