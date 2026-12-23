@@ -31,6 +31,7 @@ type workspace struct {
 	pending                          []string
 	issues                           []string
 	search                           *ui.TextInputElement
+	lyricRequest                     uint64
 	askingQuit, closing              bool
 	quit                             func()
 }
@@ -106,6 +107,7 @@ func (a *workspace) menu() *mygo.Menu {
 		{Label: "文件", Submenu: []*mygo.MenuItem{
 			item("添加文件…", "CmdOrCtrl+O", func() { a.pick(false) }),
 			item("添加目录…", "CmdOrCtrl+Shift+O", func() { a.pick(true) }),
+			item("歌词与字幕转换…", "", a.openConverter),
 			mygo.Separator(),
 			item("保存全部更改…", "CmdOrCtrl+S", a.review),
 			item("从备份恢复…", "", a.askRestore),

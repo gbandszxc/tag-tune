@@ -18,6 +18,8 @@ func (a *workspace) dialog(name string, panel ui.Element) {
 		a.batchPanel(panel)
 	case "match":
 		a.matchPanel(panel)
+	case "converter":
+		a.converterPanel(panel)
 	case "errors":
 		panel.Label("未完成的操作").Style(s.Width(560), s.Height(360))
 		ui.Text(fmt.Sprintf("%d 项操作未完成", len(a.issues))).Style(heading)

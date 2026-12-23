@@ -7,9 +7,7 @@ import (
 	"image"
 	"io"
 	"os"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"tagtune/internal/editor"
 
@@ -192,21 +190,6 @@ func (a *workspace) chooseCover(rows []*editor.Draft) {
 		_, err := thumbnail(b)
 		return err
 	}, func(b []byte) { a.setCover(rows, b) })
-}
-
-func (a *workspace) loadLyrics(rows []*editor.Draft) {
-	a.localFile(rows, "导入歌词", []string{"lrc", "txt"}, 2<<20, func(b []byte) error {
-		if !utf8.Valid(b) {
-			return errors.New("请选择 UTF-8 编码的歌词")
-		}
-		return nil
-	}, func(b []byte) {
-		lyrics := strings.TrimPrefix(string(b), "\ufeff")
-		for _, d := range rows {
-			d.Set("LYRICS", lyrics)
-		}
-		a.changed(rows, true)
-	})
 }
 
 func (a *workspace) localFile(rows []*editor.Draft, title string, ext []string, maxBytes int64, validate func([]byte) error, apply func([]byte)) {

@@ -149,30 +149,43 @@ func (a *workspace) field(rows []*editor.Draft, key string, custom bool) {
 
 func (a *workspace) lyrics(rows []*editor.Draft) {
 	value, mixed := common(rows, "LYRICS")
-	placeholder := "粘贴纯文本或带时间轴的 LRC 歌词"
+	placeholder := "粘贴歌词，或拖入歌词和字幕文件"
 	if mixed {
 		placeholder = "所选曲目的歌词不同，输入后将统一替换"
 	}
 	text := ui.NewSignal(value)
-	ui.Column().Style(grow, s.Padding(0, 14, 14, 14), s.Gap(10)).Children(func() {
-		input := ui.TextArea(text).Placeholder(placeholder)
-		a.bindInput(rows, "LYRICS", text, mixed, input.Element)
-		input.Label("歌词内容").Disabled(a.noSelection).Style(grow, s.Width(s.Fill))
+	over := ui.NewSignal(false)
+	ui.Column().Style(grow, s.Padding(0, 14, 14, 14), s.Gap(9)).
+		OnFileDrop(func(paths []string) { a.dropLyrics(rows, paths) }).OnFileDragOver(over.Set).Children(func() {
 		ui.Row().Style(line).Children(func() {
-			ui.Button("导入歌词…").Disabled(a.noSelection).OnClick(func() { a.loadLyrics(rows) })
-			ui.Button("清空歌词").Disabled(a.noSelection).OnClick(func() {
-				for _, d := range rows {
-					d.Set("LYRICS", "")
-				}
-				a.changed(rows, true)
-			})
+			ui.Text("拖入 LRC、SRT、ASS、SSA、VTT、TXT").Style(small, oneLine)
 			ui.Spacer()
 			ui.Text(func() string {
 				if text.Get() == "" {
 					return ""
 				}
-				return fmt.Sprintf("%d 行", strings.Count(text.Get(), "\n")+1)
+				return fmt.Sprintf("%d 行", strings.Count(strings.TrimSuffix(text.Get(), "\n"), "\n")+1)
 			}).Style(small)
+		})
+		input := ui.TextArea(text).Placeholder(placeholder)
+		a.bindInput(rows, "LYRICS", text, mixed, input.Element)
+		input.Label("歌词内容").Disabled(a.noSelection).Style(grow, s.Width(s.Fill), s.Dynamic(func() s.Attr {
+			if over.Get() {
+				return s.Of(s.BorderWidth(2), s.BorderColor(s.Palette.Accent))
+			}
+			return s.Of()
+		}))
+		ui.Row().Style(line).Children(func() {
+			compact := s.Of(s.FontSize(12), s.Padding(6, 9))
+			ui.Button("导入歌词…").Style(compact).Disabled(a.noSelection).OnClick(func() { a.importLyrics(rows, "") })
+			ui.Button("转换与导出…").Style(compact).Disabled(a.writing).OnClick(a.openConverter)
+			ui.Spacer()
+			ui.Button("清空歌词").Style(compact).Disabled(func() bool { return a.noSelection() || !mixed && text.Get() == "" }).OnClick(func() {
+				for _, d := range rows {
+					d.Set("LYRICS", "")
+				}
+				a.changed(rows, true)
+			})
 		})
 	})
 }
