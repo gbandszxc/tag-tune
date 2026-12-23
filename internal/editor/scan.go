@@ -9,15 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 
 	"tagtune/internal/audio"
 )
-
-type fileID struct {
-	device int32
-	inode  uint64
-}
 
 type scanResult struct {
 	track audio.Track
@@ -71,7 +65,7 @@ func Scan(ctx context.Context, paths []string, emit func(audio.Track, error)) er
 }
 
 func discover(ctx context.Context, paths []string, files chan<- scanFile, report func(error)) {
-	seen := make(map[fileID]struct{})
+	seen := make(map[any]struct{})
 	var dirs []string
 	visit := func(path string, info os.FileInfo, err error, explicit bool) {
 		if err != nil {
@@ -81,8 +75,7 @@ func discover(ctx context.Context, paths []string, files chan<- scanFile, report
 		if !info.IsDir() && !info.Mode().IsRegular() {
 			return
 		}
-		stat := info.Sys().(*syscall.Stat_t)
-		id := fileID{stat.Dev, stat.Ino}
+		id := fileIdentity(path, info)
 		if _, ok := seen[id]; ok {
 			return
 		}

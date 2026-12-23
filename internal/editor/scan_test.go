@@ -38,10 +38,10 @@ func TestScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(dir, filepath.Join(dir, "专辑", "loop")); err != nil {
-		t.Fatal(err)
+		t.Skipf("当前环境无法创建符号链接：%v", err)
 	}
 	if err := os.Symlink(second, filepath.Join(dir, "alias.wav")); err != nil {
-		t.Fatal(err)
+		t.Skipf("当前环境无法创建符号链接：%v", err)
 	}
 
 	var tracks []audio.Track
