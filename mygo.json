@@ -5,6 +5,7 @@
   "version": "0.1.5",
   "license": "MIT",
   "out": "build",
+  "resources": ["THIRD_PARTY_NOTICES.md", "licenses"],
   "linux": {"webview": false},
   "fileAssociations": [
     {"ext": ["mp3", "mp2", "aac", "flac", "m4a", "m4b", "ape", "wav", "ogg", "oga", "opus", "aiff", "aif", "aifc", "wv", "dsf", "wma"], "name": "音频文件", "role": "Editor"}
