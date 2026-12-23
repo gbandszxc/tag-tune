@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-var userAgent = "TagTune/0.1.3 (macOS desktop metadata editor)"
+var userAgent = "TagTune/0.1.4 (macOS desktop metadata editor)"
 
 var client = &http.Client{
 	Timeout:       8 * time.Second,
