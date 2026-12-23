@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode"
 
 	"golang.org/x/sys/unix"
 )
@@ -82,7 +83,7 @@ func (t Track) replace(edit func(string) (Track, error)) (Track, error) {
 		return Track{}, err
 	}
 	defer os.Remove(dir)
-	stage := filepath.Join(dir, "track"+t.ext)
+	stage := filepath.Join(dir, "track"+t.SuggestedExtension())
 	removeStage := true
 	defer func() {
 		if removeStage {
@@ -182,12 +183,42 @@ func Restore(original Track) (Track, error) {
 	return previous.moved(original.Path)
 }
 
+func (t Track) ValidateRename(filename string) error {
+	if filename == "" || filepath.Base(filename) != filename || strings.HasPrefix(filename, ".") ||
+		strings.ContainsAny(filename, "/\\:") || strings.IndexFunc(filename, unicode.IsControl) >= 0 {
+		return fmt.Errorf("文件名 %q 无效", filename)
+	}
+	if len(filename) > 255 {
+		return fmt.Errorf("文件名 %q 过长", filename)
+	}
+	ext := filepath.Ext(filename)
+	if !strings.EqualFold(ext, filepath.Ext(t.Path)) && !(t.ExtensionMismatch() && strings.EqualFold(ext, t.SuggestedExtension())) {
+		return fmt.Errorf("不能将 %s 改为与音频格式不符的扩展名", filepath.Base(t.Path))
+	}
+	if filename == filepath.Base(t.Path) {
+		return nil
+	}
+	next := filepath.Join(filepath.Dir(t.Path), filename)
+	if _, err := os.Lstat(next); err == nil {
+		return fmt.Errorf("同名文件已存在：%s", next)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	collision, err := backupFile(BackupPath(next))
+	if err != nil {
+		return err
+	}
+	if collision {
+		return fmt.Errorf("同名备份已存在：%s", BackupPath(next))
+	}
+	return nil
+}
+
 func Rename(original Track, filename string) (Track, error) {
 	writeLock.Lock()
 	defer writeLock.Unlock()
-	if filename == "" || filepath.Base(filename) != filename || strings.HasPrefix(filename, ".") || strings.ContainsAny(filename, "/\\:\x00\n\r") ||
-		!strings.EqualFold(filepath.Ext(filename), filepath.Ext(original.Path)) {
-		return Track{}, errors.New("请输入有效的文件名并保留原扩展名")
+	if err := original.ValidateRename(filename); err != nil {
+		return Track{}, err
 	}
 	if err := original.check(); err != nil {
 		return Track{}, err
@@ -200,13 +231,6 @@ func Rename(original Track, filename string) (Track, error) {
 	exists, err := backupFile(oldBackup)
 	if err != nil {
 		return Track{}, err
-	}
-	collision, err := backupFile(newBackup)
-	if err != nil {
-		return Track{}, err
-	}
-	if collision {
-		return Track{}, errors.New("新文件名已有同名备份")
 	}
 	if err = unix.RenamexNp(original.Path, next, unix.RENAME_EXCL); err != nil {
 		return Track{}, err

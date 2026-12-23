@@ -4,13 +4,11 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 )
 
 func Replace(drafts []*Draft, key, pattern, replacement string) error {
@@ -156,7 +154,32 @@ func Rename(drafts []*Draft, template string) error {
 	})
 }
 
+func (d *Draft) NeedsExtensionFix() bool {
+	track := d.Original
+	track.Path = d.Name()
+	return track.ExtensionMismatch()
+}
+
+func FixExtensions(drafts []*Draft) error {
+	return renameFiles(drafts, func(d *Draft) (string, error) {
+		if !d.NeedsExtensionFix() {
+			return d.Name(), nil
+		}
+		return stem(d.Name()) + d.Original.SuggestedExtension(), nil
+	})
+}
+
 func rename(drafts []*Draft, render func(*Draft) (string, error)) error {
+	return renameFiles(drafts, func(d *Draft) (string, error) {
+		name, err := render(d)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(name) + filepath.Ext(d.Name()), nil
+	})
+}
+
+func renameFiles(drafts []*Draft, render func(*Draft) (string, error)) error {
 	targets := make(map[string]bool, len(drafts))
 	names := make([]string, len(drafts))
 	for i, d := range drafts {
@@ -164,31 +187,24 @@ func rename(drafts []*Draft, render func(*Draft) (string, error)) error {
 		if err != nil {
 			return err
 		}
-		name = strings.TrimSpace(name)
-		if name == "" || strings.HasPrefix(name, ".") || strings.ContainsAny(name, "/:") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-			return fmt.Errorf("%s 的新文件名无效", d.Name())
-		}
-		name += filepath.Ext(d.Original.Path)
-		if len(name) > 255 {
-			return fmt.Errorf("%s 的新文件名过长", d.Name())
-		}
 		path := filepath.Join(filepath.Dir(d.Original.Path), name)
 		target := strings.ToLower(path)
 		if targets[target] {
-			return fmt.Errorf("多个文件将改为同名：%s", name)
+			return fmt.Errorf("多个文件将改为同名：%s", path)
 		}
 		targets[target] = true
-		if path != d.Original.Path {
-			if _, err := os.Lstat(path); err == nil {
-				return fmt.Errorf("同名文件已存在：%s", name)
-			} else if !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
+		if name == d.Name() {
+			continue
+		}
+		if err := d.Original.ValidateRename(name); err != nil {
+			return err
 		}
 		names[i] = name
 	}
 	for i, d := range drafts {
-		d.Apply(nil, nil, names[i])
+		if names[i] != "" {
+			d.Apply(nil, nil, names[i])
+		}
 	}
 	return nil
 }

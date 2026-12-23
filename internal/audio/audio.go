@@ -30,7 +30,6 @@ type Track struct {
 	images []taglib.ImageDesc
 	info   os.FileInfo
 	mp4    *mp4Info
-	ext    string
 }
 
 var ErrChanged = errors.New("文件已被其他程序修改，请重新导入后再操作")
@@ -55,7 +54,7 @@ func Read(path string) (track Track, err error) {
 	}
 	track = Track{
 		Path: path, Size: info.Size(), ModTime: info.ModTime(),
-		Format: kind.format, ext: kind.ext, info: info,
+		Format: kind.format, Codec: kind.codec, info: info,
 	}
 	if kind.format == "mp4" {
 		track.mp4, err = probeMP4(f, info.Size())
@@ -85,9 +84,8 @@ func Read(path string) (track Track, err error) {
 	if err != nil {
 		return Track{}, err
 	}
-	track.Codec = props.InnerCodec
-	if track.Codec == "" {
-		track.Codec = kind.codec
+	if props.InnerCodec != "" {
+		track.Codec = props.InnerCodec
 	}
 	track.Duration = props.Length
 	if track.Duration == 0 && track.Format == "ogg" && track.Codec == "flac" {
@@ -152,7 +150,8 @@ func (t Track) metadataPath() (string, func(), error) {
 		}
 		return path, func() { os.Remove(path) }, nil
 	}
-	if strings.EqualFold(filepath.Ext(t.Path), t.ext) {
+	ext := t.SuggestedExtension()
+	if strings.EqualFold(filepath.Ext(t.Path), ext) {
 		return t.Path, func() {}, nil
 	}
 	abs, err := filepath.Abs(t.Path)
@@ -163,7 +162,7 @@ func (t Track) metadataPath() (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
-	alias := filepath.Join(dir, "track"+t.ext)
+	alias := filepath.Join(dir, "track"+ext)
 	if err := os.Symlink(abs, alias); err != nil {
 		os.Remove(dir)
 		return "", nil, err

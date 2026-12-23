@@ -12,7 +12,7 @@ import (
 var ErrUnsupported = errors.New("未识别到支持的音频格式")
 
 type fileType struct {
-	ext, format, codec string
+	format, codec string
 }
 
 func AudioExtension(path string) bool {
@@ -68,20 +68,20 @@ func readSignature(r io.ReaderAt, size int64) (fileType, error) {
 	h := header[:n]
 	switch string(h[:4]) {
 	case "fLaC":
-		return fileType{".flac", "flac", "flac"}, nil
+		return fileType{"flac", "flac"}, nil
 	case "MAC ":
-		return fileType{".ape", "ape", "ape"}, nil
+		return fileType{"ape", "ape"}, nil
 	case "wvpk":
-		return fileType{".wv", "wavpack", "wavpack"}, nil
+		return fileType{"wavpack", "wavpack"}, nil
 	case "DSD ":
-		return fileType{".dsf", "dsf", "dsd"}, nil
+		return fileType{"dsf", "dsd"}, nil
 	case "RIFF", "RF64":
 		if string(h[8:12]) == "WAVE" {
-			return fileType{".wav", "wav", ""}, nil
+			return fileType{"wav", ""}, nil
 		}
 	case "FORM":
 		if form := string(h[8:12]); form == "AIFF" || form == "AIFC" {
-			return fileType{".aiff", "aiff", ""}, nil
+			return fileType{"aiff", ""}, nil
 		}
 	case "OggS":
 		if len(h) < 27 || h[4] != 0 || h[26] == 0 {
@@ -93,21 +93,21 @@ func readSignature(r io.ReaderAt, size int64) (fileType, error) {
 		}
 		switch {
 		case string(packet[:]) == "OpusHead":
-			return fileType{".opus", "ogg", "opus"}, nil
+			return fileType{"ogg", "opus"}, nil
 		case string(packet[:7]) == "\x01vorbis":
-			return fileType{".ogg", "ogg", "vorbis"}, nil
+			return fileType{"ogg", "vorbis"}, nil
 		case string(packet[:5]) == "\x7fFLAC":
-			return fileType{".oga", "ogg", "flac"}, nil
+			return fileType{"ogg", "flac"}, nil
 		}
 	}
 	if len(h) >= 30 && string(h[:16]) == "\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c" {
 		if err := checkASF(r, size, h[:]); err != nil {
 			return fileType{}, err
 		}
-		return fileType{".wma", "asf", ""}, nil
+		return fileType{"asf", ""}, nil
 	}
 	if string(h[4:8]) == "ftyp" {
-		return fileType{".m4a", "mp4", ""}, nil
+		return fileType{"mp4", ""}, nil
 	}
 	if pos > 0 {
 		h = bytes.TrimLeft(h, "\x00")
@@ -122,7 +122,7 @@ func frameType(h []byte) (fileType, error) {
 	if h[1]&0xf6 == 0xf0 && h[2]>>2&15 < 13 {
 		length := uint16(h[3]&3)<<11 | uint16(h[4])<<3 | uint16(h[5]>>5)
 		if length >= 7 {
-			return fileType{".aac", "aac", "aac"}, nil
+			return fileType{"aac", "aac"}, nil
 		}
 	}
 	if h[1]&0x18 == 8 || h[2]&0xf0 == 0xf0 || h[2]&12 == 12 {
@@ -130,9 +130,9 @@ func frameType(h []byte) (fileType, error) {
 	}
 	switch h[1] & 6 {
 	case 2:
-		return fileType{".mp3", "mpeg", "mp3"}, nil
+		return fileType{"mpeg", "mp3"}, nil
 	case 4:
-		return fileType{".mp2", "mpeg", "mp2"}, nil
+		return fileType{"mpeg", "mp2"}, nil
 	}
 	return fileType{}, ErrUnsupported
 }
