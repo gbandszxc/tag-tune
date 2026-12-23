@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"fmt"
+	"runtime"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -68,6 +69,7 @@ func (a *workspace) view() {
 }
 
 func (a *workspace) toolbar() {
+	openKey, dirKey, saveKey := shortcutKeys()
 	bar := a.ctx.TitleBar()
 	ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
 		b := bar.Get()
@@ -75,8 +77,8 @@ func (a *workspace) toolbar() {
 	}), line, s.NoShrink(true), panelTone).Children(func() {
 		ui.Text("TagTune").Style(s.FontSize(15), s.FontWeight(s.Bold), s.PaddingRight(12))
 		ui.Toolbar(func() {
-			tool("添加文件", iconFile, func() { a.pick(false) }).Tooltip("添加音乐文件 (⌘O)").Disabled(a.writing)
-			tool("添加目录", iconFolder, func() { a.pick(true) }).Tooltip("递归导入目录 (⇧⌘O)").Disabled(a.writing)
+			tool("添加文件", iconFile, func() { a.pick(false) }).Tooltip("添加音乐文件 (" + openKey + ")").Disabled(a.writing)
+			tool("添加目录", iconFolder, func() { a.pick(true) }).Tooltip("递归导入目录 (" + dirKey + ")").Disabled(a.writing)
 			ui.Box().Style(s.Width(1), s.Height(17), s.Background(s.Palette.Border))
 			tool("批量工具", iconTools, func() { a.openSelected("batch") }).Disabled(a.noSelection)
 			tool("在线匹配", iconMatch, func() { a.openSelected("match") }).Disabled(a.noSelection)
@@ -86,7 +88,7 @@ func (a *workspace) toolbar() {
 				return a.writing.Get() || !a.selectionDirty()
 			}).Tooltip("撤销所选曲目上一次修改")
 		}).Style(grow, s.Height(40)).Label("曲目工具")
-		ui.PrimaryButton("").Label("保存").Tooltip("查看全部变更并确认覆盖 (⌘S)").OnClick(a.review).
+		ui.PrimaryButton("").Label("保存").Tooltip("查看全部变更并确认覆盖 ("+saveKey+")").OnClick(a.review).
 			Disabled(func() bool { return a.dirty.Len() == 0 || a.writing.Get() || a.scanning.Get() }).
 			Style(s.Height(32), s.Gap(6), s.PaddingX(14)).Children(func() {
 			ui.Icon(iconSave).Style(s.Width(16), s.Height(16))
@@ -98,6 +100,13 @@ func (a *workspace) toolbar() {
 			})
 		})
 	})
+}
+
+func shortcutKeys() (open, openDir, save string) {
+	if runtime.GOOS == "darwin" {
+		return "⌘O", "⇧⌘O", "⌘S"
+	}
+	return "Ctrl+O", "Ctrl+Shift+O", "Ctrl+S"
 }
 
 func (a *workspace) selectionDirty() bool {
