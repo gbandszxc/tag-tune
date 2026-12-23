@@ -59,6 +59,14 @@ TagTune 是面向 Apple Silicon Mac 的中文音乐标签编辑器。使用 [MyG
 
 各平台的可用性受地区、限流与上游接口变动影响。单个来源失败时仍会展示其他来源的候选。
 
+## 关于与检查更新
+
+在「TagTune → 关于 TagTune」中查看当前版本和架构。「查看项目源码」会用默认浏览器打开 [TagTune 仓库](https://github.com/gbandszxc/tag-tune)。
+
+点击「检查更新」或直接选择「TagTune → 检查更新…」才会访问 [GitHub 发布页](https://github.com/gbandszxc/tag-tune/releases)，不发送曲库信息。关闭对话框或按 Esc 可取消检查。发现适用的新版本后，点「查看发布页」自行下载，不会自动替换应用。
+
+检查先读取 GitHub 最新正式版，缺少本机架构安装包时再查看发布列表首页。只接受高于当前版本的三段式稳定标签（如 `v1.2.3` 或 `1.2.3`），并核对附件名（如 `tagtune-1.2.3-arm64.dmg`）。未发布、没有适用的新版和检查失败会分别提示。
+
 ## 文件保护与限制
 
 - 支持 MP3、MP2、ADTS AAC、FLAC、APE、WAV、AIFF、WavPack、WMA、DSF，以及 Ogg 容器中的 Vorbis、Opus 和 FLAC，MP4 音频容器中的 AAC、ALAC 和 [FLAC](https://github.com/xiph/flac/blob/master/doc/isoflac.txt)。表格显示实际识别的格式，指向格式栏可查看容器和编码。
@@ -71,6 +79,26 @@ TagTune 是面向 Apple Silicon Mac 的中文音乐标签编辑器。使用 [MyG
 
 项目通过 Go 工具依赖固定 [MyGo v1.0.0-beta.14](https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.14)，使用 Go 1.27.5。在 macOS arm64 上从仓库根目录运行以下命令。临时文件、日志、样本和测试截图统一放在已忽略的 `tmp/` 下。
 
+### 开发脚本
+
+`./dev.sh` 无参数或加 `-h` 显示帮助。脚本会切换到仓库根目录，无效参数返回 2。
+
+| 命令 | 行为 |
+| --- | --- |
+| `./dev.sh install` | 下载并校验 Go 依赖 |
+| `./dev.sh dev [start\|stop\|restart]` | 后台运行 MyGo 桌面开发版和预览服务，默认启动。停止时只连带关闭它自己启动的预览 |
+| `./dev.sh frontend [start\|stop\|restart]` | 单独管理原生界面截图预览，默认启动。在 [本机预览页](http://127.0.0.1:9961/) 查看，修改代码后刷新页面 |
+| `./dev.sh check` | 执行 MyGo doctor、MyGo vet 和 Go vet |
+| `./dev.sh test` | 运行离线测试及竞态检查 |
+| `./dev.sh test-live` | 串行联网测试音乐源与 GitHub 发布页 |
+| `./dev.sh test-ui` | 运行桌面测试，截图保存在 `tmp/previews/current/` |
+| `./dev.sh build [release\|debug]` | 默认打包 release，产物分别位于 `build/release/darwin-arm64/` 和 `build/debug/darwin-arm64/` |
+| `./dev.sh logs [app\|子命令] [-f\|--follow]` | 查看末尾 100 行，加 `-f` 持续跟踪。默认 `app` 与 `dev` 共用日志 |
+
+TagTune 使用原生 UI。预览服务用 Python 3 在本机提供 `tmp/previews/frontend/` 中的截图，交互请在桌面开发版中验证。命令日志保存在 `tmp/logs/`，再次运行同一命令时覆盖。
+
+### 直接运行 Go 命令
+
 ```sh
 mkdir -p tmp/_work tmp/logs tmp/samples tmp/previews
 TMPDIR="$PWD/tmp/_work" go mod download
@@ -82,10 +110,10 @@ TMPDIR="$PWD/tmp/_work" go tool mygo build -platform darwin/arm64
 
 构建产物位于 `build/darwin-arm64/`，包含 `TagTune.app` 和 DMG。默认使用本机临时签名，未经过 Developer ID 签名与 Apple 公证。
 
-普通测试无需联网，FFmpeg 可用于额外的音频流对照。下列测试按需开启，联网测试会使用公开曲名访问各音乐源。测试 APE 和 DSF 前，将 [TagLib v2.1.1 tests/data](https://github.com/taglib/taglib/tree/v2.1.1/tests/data) 中的 `mac-399.ape`、`mac-399-tagged.ape`、`empty10ms.dsf` 放入 `tmp/samples/taglib/`。
+普通测试无需联网，FFmpeg 可用于额外的音频流对照。下列测试按需开启，联网测试会使用公开曲名访问各音乐源，并检查 GitHub 发布页。测试 APE 和 DSF 前，将 [TagLib v2.1.1 tests/data](https://github.com/taglib/taglib/tree/v2.1.1/tests/data) 中的 `mac-399.ape`、`mac-399-tagged.ape`、`empty10ms.dsf` 放入 `tmp/samples/taglib/`。
 
 ```sh
-TMPDIR="$PWD/tmp/_work" TAGTUNE_LIVE=1 go test -count=1 -run TestLive ./internal/provider ./internal/desktop
+TMPDIR="$PWD/tmp/_work" TAGTUNE_LIVE=1 go test -count=1 -run TestLive ./internal/provider ./internal/desktop ./internal/update
 TMPDIR="$PWD/tmp/_work" TAGTUNE_TAGLIB_TESTDATA="$PWD/tmp/samples/taglib" go test -count=1 -run TestTagLibSamples ./internal/audio
 TMPDIR="$PWD/tmp/_work" TAGTUNE_PREVIEWS="$PWD/tmp/previews/current" go test -count=1 -run 'TestRender|TestMatchCoverPreview' ./internal/desktop
 TMPDIR="$PWD/tmp/_work" go test -bench BenchmarkScan -benchmem -run '^$' ./internal/editor
