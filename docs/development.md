@@ -57,20 +57,20 @@ TMPDIR="$PWD/tmp/_work" go test -bench BenchmarkScan -benchmem -run '^$' ./inter
 
 ## 持续集成与发版
 
-发布由 `.github/workflows/release.yml` 完成，触发方式为仓库 **Actions → Release → Run workflow**，输入 semver 版本号（如 `0.1.5`）。
+发布由 `.github/workflows/release.yml` 完成，触发方式为仓库 **Actions → Release → Run workflow**，输入 semver 版本号（如 `0.1.5`）。可选勾选 `skip_macos`（默认关闭）以跳过 macOS 打包，不分配 macOS Runner。
 
 ### 发版步骤
 
 1. 更新 `mygo.json` 中的 `version`。
 2. 新建 `docs/releases/<版本>.md` 作为 Release 说明。
 3. 提交并推送到 `main`，然后在 Actions 手动运行 Release 工作流并输入相同版本号。
-4. 等待构建与发布任务完成；Release 会以 `v<版本>` 标签创建或覆盖。
+4. 等待构建与发布任务完成；Release 会以 `v<版本>` 标签创建，或在同一提交的现有 Release 上续传缺失附件。
 
 工作流包含三个阶段：
 
 - **validate**：校验版本号格式、`mygo.json` 版本与发布说明是否存在且一致。
 - **test**：在 Linux 和 Windows 上运行离线核心测试（`internal/audio`、`internal/editor`、`internal/update`）。
-- **build / release**：并行构建六个目标并在全部成功后幂等覆盖 Release。
+- **build / release**：默认并行构建六个目标，跳过 macOS 时构建四个目标；所选构建全部成功后无损发布。
 
 | 目标 | Runner | 产物 |
 | --- | --- | --- |
@@ -78,6 +78,8 @@ TMPDIR="$PWD/tmp/_work" go test -bench BenchmarkScan -benchmem -run '^$' ./inter
 | `darwin/universal`、`darwin/arm64` | `macos-15` | 通用和 ARM64 DMG |
 | `linux/amd64`、`linux/arm64` | `ubuntu-22.04`、`ubuntu-22.04-arm` | `.deb`、`.rpm` |
 
-Linux 包要求 GTK 4.14+；Windows 安装包未签名；未配置 Apple Developer ID 时 macOS 使用 ad hoc 签名。重复运行同一版本会删除旧 `v<版本>` Release 与 Tag 后重建，适合发版当天的补救。
+Linux 包要求 GTK 4.14+；Windows 安装包未签名；未配置 Apple Developer ID 时 macOS 使用 ad hoc 签名。重复运行同一版本不会删除 Release、移动 Tag 或覆盖已上传成功的附件。首次发布先创建草稿，全部所需附件上传验证通过后才转为正式 Release；上传失败时保留草稿和成功附件，再运行即可续传。已发布的 Release 在续传过程中保持可用，下载表根据实际附件刷新，并保留生成区块以外的原有说明。仅清理同名且零字节的失败上传占位附件。
+
+同一版本必须对应同一 Git 提交；Tag 指向不同提交时拒绝发布，若要发布修复后的不同代码请升级版本号。先勾选 `skip_macos` 发布 Windows/Linux 后，可在**相同提交**取消勾选再次运行，补齐 macOS 安装包；已发布的 macOS 附件也不会因跳过构建而丢失。若需要复用已成功的构建任务，可在 Actions 选择 Re-run failed jobs（构建产物保留 7 天）；产物过期后重新运行全部任务。
 
 应用构建通过 `mygo.json` 的 `resources` 配置把 `THIRD_PARTY_NOTICES.md` 与 `licenses/` 复制到每个平台的应用资源中；发布任务还会把第三方声明与许可证文本作为 Release 附件上传。第三方依赖核对、源码获取和 LGPL-2.1 重建步骤见 [第三方许可与 LGPL 合规](licensing.md)。
