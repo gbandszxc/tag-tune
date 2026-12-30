@@ -38,12 +38,14 @@ find_release() {
 }
 
 release=$(find_release)
-refs=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
-tag_sha=$(awk '$2 ~ /\^\{\}$/ {print $1; found=1} !found && NR==1 {first=$1} END {if (!found) print first}' <<< "$refs")
-if [[ -n "$tag_sha" && "$tag_sha" != "$GITHUB_SHA" ]]; then
-  echo "::error::$TAG 已指向 $tag_sha，而本次构建来自 $GITHUB_SHA。请使用原提交或新版本号；不会移动旧 Tag。"
-  exit 1
-fi
+read_tag() {
+  local refs
+  refs=$(git ls-remote origin "refs/tags/$TAG" "refs/tags/$TAG^{}")
+  tag_ref_sha=$(awk -v ref="refs/tags/$TAG" '$2 == ref {print $1}' <<< "$refs")
+  tag_sha=$(awk -v ref="refs/tags/$TAG^{}" '$2 == ref {print $1}' <<< "$refs")
+  tag_sha=${tag_sha:-$tag_ref_sha}
+}
+read_tag
 
 if [[ "$release" == null ]]; then
   gh release create "$TAG" --draft --target "$GITHUB_SHA" \
@@ -56,42 +58,23 @@ if [[ "$release" == null ]]; then
 fi
 release_id=$(jq -er '.id' <<< "$release")
 draft=$(jq -r '.draft' <<< "$release")
-if [[ -z "$tag_sha" ]] && { [[ "$draft" != true ]] || [[ "$(jq -r '.target_commitish' <<< "$release")" != "$GITHUB_SHA" ]]; }; then
-  echo "::error::Release 无法验证对应的提交，停止发布以保护原有附件"
-  exit 1
-fi
-
 fetch_assets() {
   gh api --paginate "$API/releases/$release_id/assets?per_page=100" | jq -sc 'add // []'
 }
 
-assets=$(fetch_assets)
-for asset in "${publish_assets[@]}"; do
-  name=${asset##*/}
-  existing=$(jq -c --arg name "$name" '[.[] | select(.name == $name)] | .[0] // null' <<< "$assets")
-  if [[ "$existing" != null ]]; then
-    if jq -e '.state == "uploaded" and .size > 0' <<< "$existing" >/dev/null; then
-      echo "保留已上传附件：$name"
-      continue
-    fi
-    if jq -e '.state == "starter" and .size == 0' <<< "$existing" >/dev/null; then
-      gh api --method DELETE "$API/releases/assets/$(jq -r '.id' <<< "$existing")"
-    else
-      echo "::error::附件 $name 状态异常，停止发布"
-      exit 1
-    fi
-  fi
-  gh release upload "$TAG" "$asset"
-done
+python3 .github/scripts/sync-release-assets.py sync "$API" "$release_id" "$TAG" "${publish_assets[@]}"
+
+# Tag 更新与附件重命名不是 GitHub 原子事务；所有新附件校验成功后才移动 Tag。
+if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+  git push --force-with-lease="refs/tags/$TAG:$tag_ref_sha" origin "$GITHUB_SHA:refs/tags/$TAG"
+fi
+read_tag
+if [[ "$tag_sha" != "$GITHUB_SHA" ]]; then
+  echo "::error::Tag 未指向本次提交，保留回滚附件并停止发布"
+  exit 1
+fi
 
 assets=$(fetch_assets)
-for asset in "${publish_assets[@]}"; do
-  name=${asset##*/}
-  if ! jq -e --arg name "$name" 'any(.[]; .name == $name and .state == "uploaded" and .size > 0)' <<< "$assets" >/dev/null; then
-    echo "::error::附件未成功上传：$name"
-    exit 1
-  fi
-done
 ASSETS=$(jq -r '.[] | select(.state == "uploaded" and .size > 0) | .name' <<< "$assets")
 gh api "$API/releases/$release_id" --jq '.body // ""' > "$BODY"
 
@@ -129,6 +112,9 @@ RPM_ARM64="tagtune-${VERSION}-1.aarch64.rpm"
     "$(link "$DEB_ARM64" deb)" \
     "$(link "$RPM_ARM64" rpm)"
   echo
+  if [[ "${SKIP_MACOS:-false}" == true ]] && { printf '%s\n' "$ASSETS" | grep -Fqx -- "$MAC_UNIVERSAL" || printf '%s\n' "$ASSETS" | grep -Fqx -- "$MAC_ARM64"; }; then
+    echo "本次跳过 macOS 构建；保留的 DMG 可能对应较早的提交。"
+  fi
   echo "macOS 通用 DMG 同时支持 Intel 与 Apple Silicon；ARM64 一行另给 Apple Silicon 专用包。未配置 Apple Developer ID 时使用 ad hoc 签名，首次打开可能需要在系统设置中确认。"
   echo "Windows 安装包为当前用户安装，未签名，可能出现 SmartScreen 提示。"
   echo "Linux 包要求 GTK 4.14+；deb / rpm 按系统包管理器安装。"
@@ -163,7 +149,9 @@ Path("release-notes.md").write_text(result)
 PY
 
 if [[ "$draft" == true ]]; then
-  gh release edit "$TAG" --notes-file release-notes.md --draft=false --latest
+  gh release edit "$TAG" --target "$GITHUB_SHA" --notes-file release-notes.md --draft=false --latest
 else
   gh release edit "$TAG" --notes-file release-notes.md
 fi
+
+python3 .github/scripts/sync-release-assets.py cleanup "$API" "$release_id" "$TAG" "${publish_assets[@]}"

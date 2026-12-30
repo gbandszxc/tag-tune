@@ -1,4 +1,4 @@
-# 发版流水线：手动触发、指定版本号、无损续传、可选跳过 macOS
+# 发版流水线：手动触发、指定版本号、安全替换、可选跳过 macOS
 # 用法：仓库 Actions → Release → Run workflow → 输入版本号（semver，如 0.1.5）
 # 前置：mygo.json 的 version 与 docs/releases/<版本>.md 已提交到 main
 # 产物：Windows amd64/arm64 NSIS setup exe、macOS universal/arm64 DMG、
@@ -157,7 +157,7 @@ jobs:
     name: 发布 Release（无损续传）
     needs: [validate, build]
     runs-on: ubuntu-22.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
